@@ -23,6 +23,7 @@ from gtt.brain.escalation import Signal, evaluate
 from gtt.brain.quantity import ShelfReport, suggest_quantity
 from gtt.brain.recommend import recommend
 from gtt.data.repo import NotFound
+from gtt.eval.guards import COMPETITOR_BRANDS
 from gtt.orders.cart import CartError
 from gtt.orders.pricing import price_info, price_order
 from gtt.orders.understand import interpret
@@ -137,6 +138,12 @@ def set_language(s: CallSession, language: str) -> dict:
 def get_product_info(s: CallSession, query: str) -> dict:
     lines = interpret(query, s.repo, s.retailer_id)
     line = lines[0]
+    competitor = next((b for b in COMPETITOR_BRANDS if re.search(rf"\b{re.escape(b)}\b", query.lower())), None)
+    if competitor:
+        alts = [c.display_name for c in line.candidates] or ([line.display_name] if line.display_name else [])
+        return fail("PRODUCT_NOT_FOUND", f"{competitor.title()} is not a Marico product; I can only take Marico "
+                    "orders. Never quote other brands' prices.", marico_alternatives=alts,
+                    brands_available=sorted({p.brand for p in s.repo.list_products()}))
     if line.status == "PRODUCT_NOT_FOUND":
         brands = sorted({p.brand for p in s.repo.list_products()})
         return fail("PRODUCT_NOT_FOUND", "That is not in the Marico range I can take orders for. Never invent "
