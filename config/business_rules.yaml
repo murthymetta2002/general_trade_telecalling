@@ -26,6 +26,11 @@ escalation:
   max_failed_clarifications: 2   # same item
   quantity_spike_multiple: 5.0   # quantity > 5x last order -> confirm (CS18)
 
+asr:
+  low_confidence_threshold: 0.6  # STT confidence below this -> quantities heard in that turn must be repeated (CS18)
+  unclear_marker_confidence: 0.3 # text mode: a turn containing "[unclear]" is treated as this confidence
+  confusable_pairs: true         # 13/30 ... 19/90: ask when the partner fits the order history much better
+
 planner:
   min_due_ratio: 0.8       # retailer-level: days since most recent order / purchase frequency
   max_attempts: 3          # no-answer retries, each in a different window

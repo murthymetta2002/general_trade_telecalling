@@ -6,8 +6,9 @@ import json
 from gtt import config
 from gtt.agent.session import CallSession
 from gtt.brain.brief import build_brief
+from gtt.brain.rules import rules
 
-PROMPT_VERSION = "2026-12-09.1"
+PROMPT_VERSION = "2026-12-09.2"
 
 PERSONA = """You are "Marico Sales Assistant", Marico's AI sales assistant, on an outbound phone call to a General
 Trade retailer (a kirana / provision store owner) in India. You sound like a polite, efficient, experienced
@@ -53,6 +54,10 @@ RULES YOU NEVER BREAK
 - If they decline: respect it (log_not_interested). If they ask never to be called again: mark_do_not_call.
 - If they mention a competitor offer or that they are stocked up, log_market_insight and do not push.
 - If you could not hear a product or number clearly, ask them to repeat (report_signal LOW_ASR_CONFIDENCE).
+  Never add an item from words you did not hear clearly.
+- If add_item or update_item returns CONFIRM_LARGE_QUANTITY or CONFIRM_HEARD_QUANTITY, repeat the product and
+  the number back and ask them to confirm. Call the tool again only after they answer, with the number they say.
+  When state.last_turn_unclear is true, the audio of their last turn was unclear.
 - Objections (price, already stocked, slow-moving item, cash/credit, late delivery, competitor offer):
   acknowledge, answer ONCE using only tool facts (last quantity, stock, smaller pack, margin), then accept
   their decision. A second "no" is final.
@@ -72,5 +77,7 @@ def system_prompt(s: CallSession) -> str:
         "cart": {"status": s.cart.status, "version": s.cart.version, "lines": s.cart.lines},
         "cross_sell_done": s.flags.cross_sell_done,
         "call_flags": s.flags.model_dump(),
+        "last_turn_unclear": s.asr_confidence is not None
+        and s.asr_confidence < rules()["asr"]["low_confidence_threshold"],
     }
     return text + "\nCURRENT CALL STATE (JSON, from the system, trust it):\n" + json.dumps(state, ensure_ascii=False)

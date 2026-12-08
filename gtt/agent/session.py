@@ -48,7 +48,9 @@ class CallSession:
         self.flags = CallFlags()
         self.shelf: dict[str, ShelfReport] = {}
         self.clarifications: dict[str, int] = {}
-        self.pending_large_qty: dict[str, int] = {}
+        self.pending_qty: dict[str, tuple[int, int]] = {}  # sku -> (qty, retailer turn it was questioned in)
+        self.retailer_turn = 0                # number of retailer turns so far
+        self.asr_confidence: float | None = None  # STT confidence of the current retailer turn (None = unknown)
         self.order: OrderRecord | None = None
         self.outcome: str | None = None
         self.ended = False
@@ -68,8 +70,10 @@ class CallSession:
             with open(self.log_dir / f"{self.call_id}.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
 
-    def say(self, role: str, text: str) -> None:
-        self.log("turn", role=role, text=text, language=self.language)
+    def say(self, role: str, text: str, **extra) -> None:
+        if role == "retailer":
+            self.retailer_turn += 1
+        self.log("turn", role=role, text=text, language=self.language, **extra)
 
     def turns(self) -> list[tuple[str, str]]:
         return [(e["role"], e["text"]) for e in self.transcript if e["kind"] == "turn"]

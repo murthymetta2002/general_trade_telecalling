@@ -22,6 +22,7 @@ from gtt.brain.cross_sell import cross_sell, suppression_reason
 from gtt.brain.escalation import Signal, evaluate
 from gtt.brain.quantity import ShelfReport, suggest_quantity
 from gtt.brain.recommend import recommend
+from gtt.brain.rules import rules
 from gtt.data.repo import NotFound
 from gtt.eval.guards import COMPETITOR_BRANDS
 from gtt.orders.cart import CartError
@@ -62,6 +63,50 @@ def _cart_view(s: CallSession) -> dict:
 
 def _last_qty(s: CallSession, sku: str) -> int | None:
     return next((h.last_qty for h in s.repo.get_history(s.retailer_id) if h.sku_id == sku), None)
+
+
+# ---------------------------------------------------------------- heard-quantity gate (#35, CS18)
+CONFUSABLE = {**{10 + d: d * 10 for d in range(3, 10)}, **{d * 10: 10 + d for d in range(3, 10)}}  # 13<->30 ... 19<->90
+
+
+def _ratio(a: int, b: int) -> float:
+    return max(a, b) / max(1, min(a, b))
+
+
+def _quantity_doubt(s: CallSession, sku: str, qty: int) -> tuple[str, str] | None:
+    """Why this quantity must be repeated by the retailer before it enters the cart, or None."""
+    last = _last_qty(s, sku)
+    if evaluate(Signal.QUANTITY_SPIKE, qty=qty, last_qty=last):
+        return ("CONFIRM_LARGE_QUANTITY",
+                f"{qty} is much more than last time ({last}). Repeat the number and ask the retailer to confirm.")
+    cfg = rules()["asr"]
+    if s.asr_confidence is not None and s.asr_confidence < cfg["low_confidence_threshold"]:
+        return ("CONFIRM_HEARD_QUANTITY",
+                f"The audio was unclear. Repeat the product and the number ({qty}) and ask the retailer to confirm.")
+    partner = CONFUSABLE.get(qty)
+    if cfg["confusable_pairs"] and partner and last and _ratio(qty, last) >= 2.5 and _ratio(partner, last) <= 1.5:
+        return ("CONFIRM_HEARD_QUANTITY",
+                f"{qty} and {partner} sound alike and they usually take {last}. Ask: {partner} or {qty}?")
+    return None
+
+
+def _gate_quantity(s: CallSession, sku: str, qty: int) -> dict | None:
+    """Refuse a doubtful quantity until the retailer repeats it in a LATER, clearly heard turn.
+    The model cannot self-confirm within the same turn (no flag bypasses this)."""
+    doubt = _quantity_doubt(s, sku, qty)
+    if doubt is None:
+        s.pending_qty.pop(sku, None)
+        return None
+    pending = s.pending_qty.get(sku)
+    low_conf_now = s.asr_confidence is not None and s.asr_confidence < rules()["asr"]["low_confidence_threshold"]
+    if pending and pending[0] == qty and s.retailer_turn > pending[1] and not low_conf_now:
+        s.pending_qty.pop(sku, None)
+        s.log("quantity_reconfirmed", sku_id=sku, qty=qty, reason=doubt[0])
+        return None
+    s.pending_qty[sku] = (qty, s.retailer_turn)
+    code, msg = doubt
+    return fail(code, msg + " Call the tool again with the number they confirm (after their reply).",
+                sku_id=sku, qty=qty, product=s.repo.get_product(sku).display_name)
 
 
 def _event(s: CallSession, etype: str, summary: str, priority: str = "LOW", **payload) -> Event:
@@ -225,18 +270,12 @@ def add_item(s: CallSession, product: str, quantity: str | int | None = None, un
             targets.append((line.sku_id, line.qty, line.unit))
     added = []
     for sku, qty, u in targets:
-        last = _last_qty(s, sku)
-        spike = evaluate(Signal.QUANTITY_SPIKE, qty=qty, last_qty=last)
-        if spike and not confirm_large_quantity and s.pending_large_qty.get(sku) != qty:
-            s.pending_large_qty[sku] = qty
-            return fail("CONFIRM_LARGE_QUANTITY",
-                        f"{qty} is much more than last time ({last}). Repeat the number and ask the retailer to "
-                        "confirm; then call add_item again with confirm_large_quantity=true.", sku_id=sku, qty=qty)
+        if err := _gate_quantity(s, sku, qty):
+            return err
         try:
             s.cart.add(sku, qty, validate=lambda k, q: validate_line(s.repo, s.retailer_id, k, q))
         except CartError as e:
             return {**e.as_dict(), "cart": _cart_view(s)}
-        s.pending_large_qty.pop(sku, None)
         added.append({"sku_id": sku, "product": s.repo.get_product(sku).display_name, "qty": qty})
     s.log("cart", op="add", items=added, version=s.cart.version)
     return ok(added=added, cart=_cart_view(s))
@@ -248,6 +287,8 @@ def update_item(s: CallSession, quantity: int, product: str | None = None, sku_i
     sku, e = _resolve_sku(s, product, sku_id, in_cart=True)
     if e:
         return e
+    if err := _gate_quantity(s, sku, int(quantity)):
+        return err
     try:
         s.cart.update(sku, int(quantity), validate=lambda k, q: validate_line(s.repo, s.retailer_id, k, q))
     except CartError as ce:
@@ -441,7 +482,7 @@ TOOLS: dict[str, dict[str, Any]] = {
         parameters=S(product=STR("Product words as said", True), quantity=STR("Quantity words as said"),
                      unit=STR("Unit words as said, e.g. pieces, boxes, litre"),
                      sku_id=STR("Only if already known from a previous tool result"),
-                     confirm_large_quantity=BOOL("True only after the retailer re-confirmed a large quantity"))),
+                     confirm_large_quantity=BOOL("Optional. A doubtful quantity is accepted only after the retailer repeats it in a later turn; this flag does not bypass that"))),
     "update_item": dict(fn=update_item, description="Change the quantity of an item already in the order (0 removes).",
                         parameters=S(quantity=INT("New quantity in selling units", True), product=STR("Product words"),
                                      sku_id=STR("SKU id if known"))),

@@ -233,6 +233,21 @@ Every significant decision in this project goes here: what we chose, why, what i
 
 ---
 
+## D-26 · Doubtful quantities need the retailer to repeat them in a later, clearly heard turn
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `add_item` and `update_item` share one gate. A quantity is held back, and the agent must repeat it and ask, when any of these holds:
+  - it is more than 5× the last order (spike);
+  - the turn's STT confidence is below `asr.low_confidence_threshold` (0.6);
+  - it is one of the teen/-ty pairs (13/30 … 19/90) and its partner fits the order history much better.
+
+  The quantity is accepted only when the retailer gives it again in a **later** turn that was heard clearly. The `confirm_large_quantity` flag no longer bypasses this. In text mode, `[unclear]` in a turn simulates low confidence (0.3); the voice pipeline passes the real STT confidence to `Agent.respond(text, asr_confidence)`.
+- **Why:** CS18 and the brief's "unclear speech" exception. Before this change, the model could "confirm" a spike by itself in the same turn (calling the tool twice, or setting the flag), and `update_item` skipped the spike check entirely, so "make it 150" went straight in. A misheard number is the most likely way a voice agent creates a wrong order.
+- **Trade-offs:** One extra question when a retailer genuinely orders a lot or when audio is noisy. If the retailer changes the number instead of repeating it, the new number is checked afresh. The confusable-pair rule fires only when the history makes the partner clearly more likely, to avoid questioning normal orders.
+- **Rejected:** Trusting the model to ask (prompt-only). Auto-correcting 50 → 15 from history (guessing; violates D-10). Asking about every number on every call (slow, annoying).
+
+---
+
 ## How to add a decision
 Copy this template, use the next number, and add the line to the summary in README if it's significant.
 

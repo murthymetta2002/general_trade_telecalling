@@ -15,6 +15,7 @@ from gtt import config
 from gtt.agent.llm import LLMError, LLMProvider
 from gtt.agent.prompt import PROMPT_VERSION, system_prompt
 from gtt.agent.session import CallSession
+from gtt.brain.rules import rules
 from gtt.agent.tools import end_call, run_tool, tool_schemas
 from gtt.store import Event
 
@@ -46,14 +47,20 @@ class Agent:
     def start(self) -> str:
         return self._turn(OPENING_CUE, record_user=False)
 
-    def respond(self, user_text: str) -> str:
+    def respond(self, user_text: str, asr_confidence: float | None = None) -> str:
+        """One retailer turn. `asr_confidence` comes from the STT (voice); in text mode a turn containing
+        "[unclear]" is treated as low confidence so CS18 can be exercised without audio (#35)."""
         if self.s.ended:
             return ""
+        if asr_confidence is None and "[unclear]" in user_text.lower():
+            asr_confidence = rules()["asr"]["unclear_marker_confidence"]
+        self.s.asr_confidence = asr_confidence
         return self._turn(user_text)
 
     def _turn(self, user_text: str, record_user: bool = True) -> str:
         if record_user:
-            self.s.say("retailer", user_text)
+            extra = {} if self.s.asr_confidence is None else {"asr_confidence": self.s.asr_confidence}
+            self.s.say("retailer", user_text, **extra)
             self.s.last_user_text = user_text
         self.messages.append({"role": "user", "text": user_text})
         t0 = time.perf_counter()

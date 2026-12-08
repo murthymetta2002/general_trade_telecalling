@@ -111,7 +111,11 @@ def test_large_quantity_needs_reconfirmation(dbcopy, tmp_path):  # CS18 heuristi
     s = guarded(dbcopy, tmp_path)  # R003 last P001 = 6
     r = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "100"})
     assert r["error"] == "CONFIRM_LARGE_QUANTITY"
+    # same turn: the model cannot confirm on the retailer's behalf, flag or not
     r = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "100", "confirm_large_quantity": True})
+    assert r["error"] == "CONFIRM_LARGE_QUANTITY" and s.cart.lines == {}
+    s.say("retailer", "Haan, 100 hi chahiye.")  # the retailer repeats it in a later turn
+    r = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "100"})
     assert r["ok"] and s.cart.lines == {"P001": 100}
 
 
