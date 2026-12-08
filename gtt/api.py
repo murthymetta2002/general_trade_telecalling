@@ -1,6 +1,6 @@
 """HTTP API (FastAPI). Run: uvicorn gtt.api:app --reload
 
-Endpoints are added per story: events (#23), orders (#22), console (#39).
+Endpoints are added per story: events (#23), orders (#22), plan and dial (#38), console (#39).
 """
 from __future__ import annotations
 
@@ -62,3 +62,45 @@ def get_order(order_id: str):
     if rec is None:
         raise HTTPException(404, "Order not found")
     return rec
+
+
+# ---------------------------------------------------------------- plan and dial (#38)
+from datetime import date as Date  # noqa: E402
+from typing import Literal  # noqa: E402
+
+from pydantic import BaseModel  # noqa: E402
+
+from gtt.brain.planner import PlannedCall, plan_calls  # noqa: E402
+from gtt.data.repo import Repo  # noqa: E402
+from gtt.dialler import Dialler, DialResult  # noqa: E402
+
+
+class DialRequest(BaseModel):
+    contact_id: str
+    at: str                                   # simulated clock time, HH:MM
+    date: Date | None = None                  # business date; default 2026-11-20
+    override_reason: str | None = None        # required outside the calling window; logged
+    simulate: Literal["answer", "no_answer"] = "answer"
+
+
+@app.get("/plan", response_model=list[PlannedCall], tags=["dialler"], summary="Today's prioritised call list")
+def get_plan(date: Date | None = None):
+    conn = connect(config.DB_PATH)
+    return plan_calls(Repo(conn=conn), Store(conn), date)
+
+
+@app.post("/dial", response_model=DialResult, tags=["dialler"],
+          summary="Dial a contact: DNC, calling-window and attempt checks, simulated ring")
+def post_dial(req: DialRequest):
+    """Always 200: refusals come back with status REFUSED and a code (UNKNOWN_CONTACT, DO_NOT_CALL,
+    OUTSIDE_WINDOW, MAX_ATTEMPTS) so the console can show the message."""
+    try:
+        return Dialler(connect(config.DB_PATH)).dial(req.contact_id, req.at, req.date, req.override_reason,
+                                                     req.simulate)
+    except ValueError as e:  # bad HH:MM
+        raise HTTPException(422, f"Invalid time {req.at!r}: use HH:MM") from None
+
+
+@app.get("/dial/log", tags=["dialler"], summary="Audit log of dial attempts, newest first")
+def dial_log(limit: int = 100):
+    return Dialler(connect(config.DB_PATH)).log(limit)

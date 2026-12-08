@@ -206,6 +206,23 @@ Every significant decision in this project goes here: what we chose, why, what i
 
 ---
 
+## D-24 · One dial gate for every call; DNC is absolute, the window can be overridden with a logged reason
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** Every call (text CLI, API, and the voice session once #32 lands) starts with `Dialler.dial()` in `gtt/dialler.py`. In order, it:
+  1. resolves `Synthetic_Contact_ID` to the retailer and refuses unknown IDs;
+  2. re-checks do-not-call (dataset flag plus the runtime flag set during calls), with **no override**;
+  3. checks the clock against the preferred window plus the window the planner assigned today (callback or retry window). Outside these, dialling needs a non-empty override reason;
+  4. stops after `planner.max_attempts` unanswered attempts unless overridden;
+  5. simulates the ring. A no-answer writes a `NO_ANSWER` event that the planner turns into a retry in the next window.
+
+  Every attempt, refusals included, goes to a `dial_log` table, which `GET /dial/log` exposes.
+- **Why:** NFR-07 requires DNC at planning *and* at dial time; a retailer can opt out between planning and dialling (CS17). FR-02 needs identification from the supplied data. Overrides exist because a retailer may ask to be called outside their usual window. A reason plus an audit row keeps this accountable.
+- **Trade-offs:** Time is a simulated clock (`at`, HH:MM), not wall-clock time. Demos and tests stay deterministic, and the CLI defaults to the start of the retailer's window. A real deployment would pass the current local time. Windows are half-open (17:00 belongs to the 17:00–19:00 window). `POST /dial` returns 200 with `status: REFUSED` and a code rather than 4xx, so the console can show the message; only malformed input gets 422.
+- **Rejected:** Letting the DNC check be overridden "for testing" (the old `--allow-dnc` CLI flag was removed; tests use non-DNC retailers). Checking the window only in the planner (a manual dial would bypass it). Logging overrides only in app logs (not queryable for audit).
+
+---
+
 ## How to add a decision
 Copy this template, use the next number, and add the line to the summary in README if it's significant.
 

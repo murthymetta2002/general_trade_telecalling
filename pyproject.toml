@@ -11,8 +11,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest"]
 
-[tool.setuptools]
-packages = ["gtt"]
+[tool.setuptools.packages.find]
+include = ["gtt*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

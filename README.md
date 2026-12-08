@@ -11,5 +11,24 @@ All data in `data/` is synthetic and illustrative. No real calls are placed: out
 - Decision log (choices, reasoning, trade-offs, rejected alternatives): [docs/DECISIONS.md](docs/DECISIONS.md)
 - Work tracking: GitHub issues. Epics are parent issues with user stories as sub-issues.
 
+## Quick start
+```bash
+python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"
+cp .env.example .env            # add GEMINI_API_KEY (LLM) and SARVAM_API_KEY (voice)
+python -m gtt.data.load         # workbook -> SQLite (gtt.db)
+python -m gtt.data.quality      # regenerate docs/data_quality.md
+
+python -m gtt.brain.planner                      # today's call list (business date 2026-11-20)
+python -m gtt.chat --retailer R003               # text call; goes through the dialler checks
+python -m gtt.chat --retailer R080 --no-answer   # simulate no answer -> retry in another window
+python -m gtt.chat --retailer R003 --at 10:15 --override "asked for a morning call"
+
+uvicorn gtt.api:app --reload    # /plan, /dial, /dial/log, /orders, /events  (docs at /docs)
+
+pytest                          # offline tests (no API keys needed)
+pytest -m live                  # scenario suite against the real LLM (needs GEMINI_API_KEY)
+python -m gtt.eval.run --scenario CS01 --mode persona
+```
+
 ## Status
 3-day sprint (Dec 9–11, 2026). Planning complete; Day 1 builds the text agent end-to-end.
