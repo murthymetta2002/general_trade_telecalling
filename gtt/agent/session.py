@@ -15,8 +15,9 @@ from gtt.data.repo import Repo
 from gtt.orders.cart import Cart
 from gtt.orders.record import OrderRecord, OrderStore
 from gtt.store import Store
+from gtt.transcripts import redact
 
-LOG_DIR = config.ROOT / "logs" / "calls"
+from gtt.transcripts import LOG_DIR  # noqa: E402  (single definition, logs/calls)
 
 
 def new_call_id() -> str:
@@ -68,7 +69,7 @@ class CallSession:
         if self.log_dir:
             self.log_dir.mkdir(parents=True, exist_ok=True)
             with open(self.log_dir / f"{self.call_id}.jsonl", "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+                f.write(redact(json.dumps(entry, ensure_ascii=False, default=str)) + "\n")  # NFR-06
 
     def say(self, role: str, text: str, **extra) -> None:
         if role == "retailer":

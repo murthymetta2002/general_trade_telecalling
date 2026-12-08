@@ -57,7 +57,8 @@ def test_each_preset_opens_a_call_fast(env, monkeypatch):
     path, _, _ = env
     monkeypatch.setattr(config, "DB_PATH", path)
     monkeypatch.setattr(console, "manager", console.CallManager(
-        provider_factory=lambda: ScriptedProvider([LLMResponse(text="Namaste!")])))
+        provider_factory=lambda: ScriptedProvider([LLMResponse(text="Namaste!")]), log_dir=path.parent / "logs",
+        export_dir=path.parent / "orders"))
     c = TestClient(api.app)
     for p in c.get("/presets").json():
         t0 = time.perf_counter()

@@ -36,7 +36,8 @@ from gtt.agent.tools import _cart_view, end_call
 from gtt.brain.brief import build_brief
 from gtt.data.load import connect
 from gtt.dialler import Dialler, DialResult
-from gtt.orders.record import OrderStore
+from gtt.orders.record import EXPORT_DIR, OrderStore
+from gtt.transcripts import LOG_DIR
 from gtt.presets import PresetStatus, check_presets
 from gtt.data.repo import Repo
 from gtt.store import Store
@@ -74,8 +75,10 @@ class LiveCall:
 
 
 class CallManager:
-    def __init__(self, provider_factory: Callable[[], LLMProvider] = get_provider):
+    def __init__(self, provider_factory: Callable[[], LLMProvider] = get_provider, log_dir: Path | None = LOG_DIR,
+                 export_dir: Path | None = EXPORT_DIR):
         self.provider_factory = provider_factory
+        self.log_dir, self.export_dir = log_dir, export_dir
         self.calls: dict[str, LiveCall] = {}
 
     def start(self, contact_id: str, at: str, date: Date | None = None, override_reason: str | None = None,
@@ -84,7 +87,8 @@ class CallManager:
         if not res.connected:
             return res, None
         provider = self.provider_factory()          # raises LLMError when no key is configured
-        session = CallSession(res.retailer_id, db_path=config.DB_PATH)
+        session = CallSession(res.retailer_id, db_path=config.DB_PATH, log_dir=self.log_dir,
+                              export_dir=self.export_dir)
         call = LiveCall(session, Agent(session, provider), res)
         self.calls[session.call_id] = call
         with call.lock:

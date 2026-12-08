@@ -23,6 +23,7 @@ python -m gtt.data.quality      # regenerate docs/data_quality.md
 
 python -m gtt.brain.planner                      # today's call list (business date 2026-11-20)
 python -m gtt.presets                            # pre-check the six surprise-scenario demo presets
+python -m gtt.transcripts --list                 # recent calls; pass a call_id for its transcript
 python -m gtt.chat --retailer R003               # text call; goes through the dialler checks
 python -m gtt.chat --retailer R080 --no-answer   # simulate no answer -> retry in another window
 python -m gtt.chat --retailer R003 --at 10:15 --override "asked for a morning call"

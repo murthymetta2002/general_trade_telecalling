@@ -110,3 +110,21 @@ def dial_log(limit: int = 100):
 from gtt.console import router as console_router  # noqa: E402
 
 app.include_router(console_router)
+
+
+# ---------------------------------------------------------------- transcripts (#36)
+from fastapi.responses import PlainTextResponse  # noqa: E402
+
+from gtt import transcripts  # noqa: E402
+
+
+@app.get("/calls/{call_id}/transcript", tags=["transcripts"],
+         summary="Timestamped transcript of a call (markdown, or JSON entries with ?format=json)")
+def get_transcript(call_id: str, format: str = Query("md", pattern="^(md|json)$")):
+    try:
+        entries = transcripts.load(call_id)
+    except transcripts.TranscriptNotFound as e:
+        raise HTTPException(404, str(e)) from None
+    if format == "json":
+        return entries
+    return PlainTextResponse(transcripts.render_markdown(entries), media_type="text/markdown; charset=utf-8")

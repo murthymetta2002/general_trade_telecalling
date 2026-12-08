@@ -30,7 +30,8 @@ def client(db_path, tmp_path, monkeypatch):
     p = tmp_path / "console.db"
     shutil.copy(db_path, p)
     monkeypatch.setattr(config, "DB_PATH", p)
-    mgr = console.CallManager(provider_factory=lambda: ScriptedProvider(list(SCRIPT)))
+    mgr = console.CallManager(provider_factory=lambda: ScriptedProvider(list(SCRIPT)), log_dir=tmp_path / "logs",
+                              export_dir=tmp_path / "orders")
     monkeypatch.setattr(console, "manager", mgr)
     return TestClient(api.app)
 
