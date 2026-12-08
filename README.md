@@ -9,6 +9,7 @@ All data in `data/` is synthetic and illustrative. No real calls are placed: out
 - Data-quality report (generated): [docs/data_quality.md](docs/data_quality.md)
 - Architecture (components, diagram, why and fallback for each): [docs/architecture.md](docs/architecture.md)
 - Scaling to 5 lakh outlets a day (capacity, cost per call and order, rollout): [docs/scale.md](docs/scale.md)
+- Business impact (six dimensions, data vs assumptions, pilot KPIs): [docs/impact.md](docs/impact.md)
 - Roadmap from prototype to production (phases, dependencies, risks): [docs/roadmap.md](docs/roadmap.md)
 - Evaluation report (scenario results, metrics, how to reproduce): [docs/eval_report.md](docs/eval_report.md)
 - Business logic (when to call, what, how much, cross-sell, escalation, with worked examples): [docs/business_logic.md](docs/business_logic.md)
