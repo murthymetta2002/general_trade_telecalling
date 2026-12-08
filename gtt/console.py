@@ -11,6 +11,7 @@ Endpoints (mounted by gtt.api):
   POST /calls/{call_id}/say     the retailer's next words -> the agent's reply
   POST /calls/{call_id}/hangup  end the call (retailer hung up)
   GET  /calls, /calls/{call_id} call summaries / full state
+  GET  /presets                 the six surprise-scenario presets with live readiness checks (#40)
   WS   /ws?call_id=...          pushes {calls, call, events, orders} whenever anything changes (checked every 250 ms)
 """
 from __future__ import annotations
@@ -36,6 +37,8 @@ from gtt.brain.brief import build_brief
 from gtt.data.load import connect
 from gtt.dialler import Dialler, DialResult
 from gtt.orders.record import OrderStore
+from gtt.presets import PresetStatus, check_presets
+from gtt.data.repo import Repo
 from gtt.store import Store
 
 PAGE = Path(__file__).parent / "static" / "console.html"
@@ -151,6 +154,16 @@ def hangup(call_id: str):
         if not call.session.ended:
             end_call(call.session, "HUNG_UP")
     return call.state()
+
+
+@router.get("/presets", response_model=list[PresetStatus], tags=["console"],
+            summary="Demo presets for the six surprise scenarios, re-checked against live data")
+def presets():
+    conn = connect(config.DB_PATH)
+    try:
+        return check_presets(Repo(conn=conn), Store(conn))
+    finally:
+        conn.close()
 
 
 @router.get("/calls", tags=["console"])

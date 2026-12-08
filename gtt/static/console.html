@@ -34,6 +34,12 @@
   button:disabled { opacity:.5; cursor:default; }
   input[type=text], input[type=time] { font:inherit; font-size:12px; padding:4px 6px; border:1px solid var(--line); border-radius:6px; }
   .controls { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); font-size:12px; }
+  #presets { padding:8px 12px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+  #presets .lbl { font-size:11px; color:var(--muted); width:100%; }
+  #presets button.ready { border-color:#4ac26b; } #presets button.notready { border-color:var(--bad); color:var(--bad); }
+  #card { display:none; max-height:150px; overflow:auto; padding:8px 12px; border-bottom:1px solid var(--line); background:#fffdf5; font-size:12px; }
+  #card ol { margin:4px 0 0 18px; padding:0; } #card li { cursor:pointer; margin:2px 0; } #card li:hover { text-decoration:underline; }
+  #card li.used { color:var(--muted); text-decoration:line-through; }
   #transcript .msg { margin:6px 0; padding:6px 10px; border-radius:8px; max-width:85%; white-space:pre-wrap; }
   #transcript .agent { background:var(--agent); }
   #transcript .retailer { background:var(--retailer); margin-left:auto; }
@@ -79,6 +85,7 @@
   <section id="call">
     <h2>Live call <span id="callhead" class="muted">none</span>
       <span style="margin-left:auto"><select id="callpick" onchange="selectCall(this.value)"></select></span></h2>
+    <div id="card"></div>
     <div class="body" id="transcript"><p class="muted">Dial a retailer from the queue. You type the retailer's side; the agent replies.</p></div>
     <div id="say">
       <label class="muted" title="Simulate low STT confidence for this turn"><input type="checkbox" id="unclear"> unclear audio</label>
@@ -232,6 +239,33 @@ async function renderPane() {
   }
 }
 
+// ---------------------------------------------------------------- surprise presets (#40)
+let presets = [];
+async function loadPresets() {
+  presets = await api('/presets');
+  $('presets').innerHTML = '<span class="lbl">Surprise scenario presets (click to dial with a script card)</span>' +
+    presets.map(p => `<button class="${p.ready ? 'ready' : 'notready'}" title="${esc(p.title)} -> ${esc(p.retailer_name)} (${p.language}), dial ${p.dial_at}&#10;${
+      p.checks.map(c => (c.ok ? 'OK  ' : 'BAD ') + esc(c.detail)).join('&#10;')}" onclick="runPreset('${p.id}')">${p.id}</button>`).join('');
+}
+async function runPreset(id) {
+  const p = presets.find(x => x.id === id);
+  if (!p.ready && !confirm(`${p.id} pre-checks failed: ` + p.checks.filter(c => !c.ok).map(c => c.detail).join('; ') + '. Dial anyway?')) return;
+  $('clock').value = p.dial_at; $('override').value = ''; $('noanswer').checked = false;
+  showCard(p);
+  const t0 = performance.now();
+  await dial(p.contact_id);
+  toast(`${p.id} call opened in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+}
+function showCard(p) {
+  const c = $('card');
+  c.style.display = 'block';
+  c.innerHTML = `<b>${p.id} · ${esc(p.title)}</b> <span class="muted">(${esc(p.retailer_name)}, ${esc(p.language)}; offline test ${p.scenario})</span>
+    <button style="float:right" onclick="$('card').style.display='none'">hide</button>
+    <div class="muted">Shows: ${esc(p.shows)}</div>
+    <ol>${p.card.map(l => `<li onclick="useLine(this)">${esc(l)}</li>`).join('')}</ol>`;
+}
+function useLine(li) { $('saytext').value = li.textContent; li.classList.add('used'); $('saytext').focus(); }
+
 // ---------------------------------------------------------------- websocket
 function connect() {
   if (ws) { ws.onclose = null; ws.close(); }
@@ -249,6 +283,10 @@ function connect() {
 }
 current = new URLSearchParams(location.search).get('call');   // deep link: /console?call=CALL-...
 loadPlan().catch(e => toast('Could not load plan: ' + e.message));
+loadPresets().then(() => {   // /console?preset=SS5 shows that card without dialling (rehearsal)
+  const p = presets.find(x => x.id === new URLSearchParams(location.search).get('preset'));
+  if (p) showCard(p);
+}).catch(e => toast('Could not load presets: ' + e.message));
 connect();
 </script>
 </body>
