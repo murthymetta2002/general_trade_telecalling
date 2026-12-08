@@ -1,0 +1,23 @@
+[project]
+name = "gtt"
+version = "0.1.0"
+description = "AI telecalling agent for General Trade retailers (Marico build challenge, synthetic data)"
+requires-python = ">=3.11"
+dependencies = [
+  "pandas", "openpyxl", "pydantic>=2", "fastapi", "uvicorn[standard]", "httpx",
+  "pyyaml", "jsonschema", "google-genai", "python-dotenv",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["gtt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "scenarios: end-to-end call scenarios (slow, may call the LLM)",
+  "live: needs real API keys",
+]
+addopts = "-m 'not live'"
