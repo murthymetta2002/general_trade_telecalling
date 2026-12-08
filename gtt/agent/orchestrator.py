@@ -81,6 +81,8 @@ class Agent:
                 text = resp.text or "..."
                 self.s.say("agent", text)
                 self.s.log("latency", stage="llm_turn_total_ms", ms=round((time.perf_counter() - t0) * 1000))
+                if self.s.ended:   # final totals, including the goodbye after end_call (NFR-13)
+                    self.s.log("usage", **self.s.usage, **self.s.speech)
                 return text
             results = [{"id": c.id, "name": c.name, "result": run_tool(self.s, c.name, c.args)}
                        for c in resp.tool_calls]

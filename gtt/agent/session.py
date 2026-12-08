@@ -58,6 +58,7 @@ class CallSession:
         self.last_user_text = ""
         self.transcript: list[dict] = []
         self.usage = {"input_tokens": 0, "output_tokens": 0, "llm_calls": 0}
+        self.speech = {"stt_audio_s": 0.0, "tts_chars": 0}  # filled by the voice pipeline (#32); 0 in text mode
         self.log("call_start", retailer_id=self.retailer_id, contact=mask(self.retailer.synthetic_contact_id),
                  language=self.language)
 

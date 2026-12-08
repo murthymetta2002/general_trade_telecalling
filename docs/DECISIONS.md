@@ -256,6 +256,14 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Trade-offs:** Polling the DB every 250 ms per open tab is wasteful at scale but trivial for a demo with one or two tabs. Live calls are lost on server restart; orders and events are not, because they are in SQLite. No authentication: local demo only.
 - **Rejected:** A front-end framework build (time, and the brief says UI polish doesn't matter). Server-sent events plus REST polling (two mechanisms instead of one). Pushing from inside tools (couples business code to the UI).
 
+## D-28 · Metrics come from call logs alone; text-mode duration and speech cost are estimated and labelled
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `gtt/eval/metrics.py` computes every metric from the per-call JSONL logs. `order_placed` now logs its lines, events are logged with their type, and a final `usage` entry is written after the goodbye turn. The DB is read only for reference data such as typical order value. `python -m gtt.eval.run --scenario all --report` runs every card into `runs/<timestamp>/` and writes both the scenario table and the metrics into `docs/eval_report.md` between markers. Tool errors are split into **failures** (bugs or model misuse: INTERNAL_ERROR, BAD_ARGUMENTS, UNKNOWN_*) and **guardrail refusals** (everything else). In text mode, call duration is estimated (words ÷ 2.5 words/s + 0.6 s per turn + LLM latency) and STT/TTS cost is derived from it; voice calls log real audio seconds (`session.speech`), which take precedence. Costs use the `scripts/cost_model.py` prices.
+- **Why:** Eval runs use throwaway DBs (clean data per scenario), so a DB-based report would see nothing. One code path measures scripted, persona, console and voice calls. Separating failures from refusals stops "the agent asked about boxes" being counted as an error. NFR-12 (≤ 3 min) and NFR-13 (cost per call and per order) need numbers before voice exists, so the estimate is used and labelled as such in the report.
+- **Trade-offs:** Text-mode duration is a model of speech, not a measurement; it will be replaced by audio seconds once voice runs. The report shows *pending* until live runs exist, never placeholder numbers.
+- **Rejected:** Hand-filled metrics tables (drift, and invites optimism). Copying each eval DB into a shared one (more moving parts than logging two extra fields).
+
 ---
 
 ## How to add a decision

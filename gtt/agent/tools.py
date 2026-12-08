@@ -350,7 +350,8 @@ def confirm_order(s: CallSession, retailer_words: str) -> dict:
     if "HIGH_VALUE_REVIEW" in rec.flags:
         _event(s, "ORDER_FLAG", f"Order {rec.order_id} value {rec.order_value_inr} is unusually high", "MEDIUM",
                order_id=rec.order_id)
-    s.log("order_placed", order_id=rec.order_id, order_value_inr=rec.order_value_inr)
+    s.log("order_placed", order_id=rec.order_id, order_value_inr=rec.order_value_inr,
+          lines=[{"sku_id": l.sku_id, "qty": l.quantity_units} for l in rec.lines])
     return ok(order_id=rec.order_id, order_value_inr=rec.order_value_inr,
               message="Order placed. Thank the retailer and close the call.")
 
@@ -437,7 +438,8 @@ def end_call(s: CallSession, outcome: str = "") -> dict:
         s.cart.cancel("call ended before confirmation")  # never a partial order
     s.ended = True
     s.outcome = s.outcome or outcome or "ENDED"
-    s.log("call_end", outcome=s.outcome, order_id=s.order.order_id if s.order else None)
+    s.log("call_end", outcome=s.outcome, order_id=s.order.order_id if s.order else None,
+          usage={**s.usage, **s.speech})  # NFR-13: per-call LLM tokens and speech usage
     return ok(outcome=s.outcome)
 
 

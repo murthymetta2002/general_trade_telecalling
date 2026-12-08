@@ -16,6 +16,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -147,12 +148,21 @@ def main() -> None:
     ap.add_argument("--scenario", required=True, help="Scenario id, e.g. CS01 or SS4, or 'all'")
     ap.add_argument("--mode", default="scripted", choices=["scripted", "persona"])
     ap.add_argument("--db", default=None)
+    ap.add_argument("--out", type=Path, default=None,
+                    help="run directory for call logs + results.json (default for 'all': runs/<timestamp>)")
+    ap.add_argument("--report", action="store_true",
+                    help="write scenario results and metrics into docs/eval_report.md")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     ids = list(SCENARIOS) if a.scenario == "all" else [a.scenario]
+    out = a.out or (config.ROOT / "runs" / time.strftime("%Y%m%d-%H%M%S") if a.scenario == "all" else None)
+    log_dir = out / "logs" if out else None
     provider = get_provider()
+    results = []
     for sid in ids:
-        fs = run_scenario(SCENARIOS[sid], provider, a.db, a.mode)
+        fs = run_scenario(SCENARIOS[sid], provider, a.db, a.mode, log_dir=log_dir)
+        results.append({"id": sid, "name": SCENARIOS[sid].name, "mode": a.mode, "passed": fs.passed,
+                        "outcome": fs.outcome, "call_id": fs.call_id, "failures": fs.failures})
         print(f"\n=== {sid} {SCENARIOS[sid].name}: {'PASS' if fs.passed else 'FAIL'} (outcome {fs.outcome})")
         for role, text in fs.turns:
             print(f"  {role.upper():8s} {text}")
@@ -162,6 +172,33 @@ def main() -> None:
         print("  EVENTS", fs.event_types())
         for f in fs.failures:
             print("  FAIL:", f)
+    passed = sum(r["passed"] for r in results)
+    print(f"\n{passed}/{len(results)} scenarios passed")
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"results and call logs in {out}")
+    if a.report:
+        write_eval_report(results, log_dir, provider, label=str(out.relative_to(config.ROOT) if out else "run"))
+
+
+def results_table(results: list[dict], provider_label: str) -> str:
+    passed = sum(r["passed"] for r in results)
+    lines = [f"**{passed}/{len(results)} passed** ({provider_label}, mode {results[0]['mode'] if results else '-'})", "",
+             "| Scenario | Name | Result | Outcome | Failure |", "|---|---|---|---|---|"]
+    for r in results:
+        why = "; ".join(r["failures"]).replace("|", "/")[:160]
+        lines.append(f"| {r['id']} | {r['name']} | {'✅ PASS' if r['passed'] else '❌ FAIL'} | {r['outcome'] or ''} | {why} |")
+    return "\n".join(lines)
+
+
+def write_eval_report(results: list[dict], log_dir: Path | None, provider, label: str) -> None:
+    from gtt.eval import metrics
+    metrics.write_section("scenarios", results_table(results, f"{provider.name} / {provider.model}"))
+    if log_dir:
+        agg = metrics.aggregate(metrics.collect(log_dir))
+        metrics.write_report(metrics.render(agg, f"{len(results)} scenario calls in {label}"))
+    print(f"report updated: {metrics.REPORT}")
 
 
 if __name__ == "__main__":

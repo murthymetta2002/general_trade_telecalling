@@ -10,6 +10,7 @@ All data in `data/` is synthetic and illustrative. No real calls are placed: out
 - Architecture (components, diagram, why and fallback for each): [docs/architecture.md](docs/architecture.md)
 - Scaling to 5 lakh outlets a day (capacity, cost per call and order, rollout): [docs/scale.md](docs/scale.md)
 - Roadmap from prototype to production (phases, dependencies, risks): [docs/roadmap.md](docs/roadmap.md)
+- Evaluation report (scenario results, metrics, how to reproduce): [docs/eval_report.md](docs/eval_report.md)
 - Business logic (when to call, what, how much, cross-sell, escalation, with worked examples): [docs/business_logic.md](docs/business_logic.md)
 - Decision log (choices, reasoning, trade-offs, rejected alternatives): [docs/DECISIONS.md](docs/DECISIONS.md)
 - Work tracking: GitHub issues. Epics are parent issues with user stories as sub-issues.
@@ -33,6 +34,7 @@ uvicorn gtt.api:app --reload    # console at http://127.0.0.1:8000/console ; API
 pytest                          # offline tests (no API keys needed)
 pytest -m live                  # scenario suite against the real LLM (needs GEMINI_API_KEY)
 python -m gtt.eval.run --scenario CS01 --mode persona
+python -m gtt.eval.metrics                       # metrics section of docs/eval_report.md from call logs
 ```
 
 ![Ops console](docs/img/console.png)
