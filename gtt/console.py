@@ -1,0 +1,192 @@
+"""Ops console backend (#39): live calls held in memory, one WebSocket pushing snapshots.
+
+  uvicorn gtt.api:app  ->  open http://127.0.0.1:8000/console
+
+The console is deliberately minimal (D-08). Calls here are text-mode: the operator types the retailer's side.
+The voice pipeline (#32) will create calls through the same CallManager, so the same panels show voice calls.
+
+Endpoints (mounted by gtt.api):
+  GET  /console                 the single page
+  POST /calls                   dial (through the dialler gate) and start the agent; returns the call state
+  POST /calls/{call_id}/say     the retailer's next words -> the agent's reply
+  POST /calls/{call_id}/hangup  end the call (retailer hung up)
+  GET  /calls, /calls/{call_id} call summaries / full state
+  WS   /ws?call_id=...          pushes {calls, call, events, orders} whenever anything changes (checked every 250 ms)
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import threading
+from datetime import date as Date
+from pathlib import Path
+from typing import Callable
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+
+from gtt import config
+from gtt.agent.llm import LLMError, LLMProvider, get_provider
+from gtt.agent.orchestrator import Agent
+from gtt.agent.session import CallSession
+from gtt.agent.tools import _cart_view, end_call
+from gtt.brain.brief import build_brief
+from gtt.data.load import connect
+from gtt.dialler import Dialler, DialResult
+from gtt.orders.record import OrderStore
+from gtt.store import Store
+
+PAGE = Path(__file__).parent / "static" / "console.html"
+PUSH_INTERVAL_S = 0.25
+
+router = APIRouter()
+
+
+class LiveCall:
+    def __init__(self, session: CallSession, agent: Agent, dial: DialResult):
+        self.session, self.agent, self.dial = session, agent, dial
+        self.lock = threading.Lock()   # one turn at a time per call
+        self.busy = False              # agent is thinking (shown in the UI)
+
+    def summary(self) -> dict:
+        s = self.session
+        return {"call_id": s.call_id, "retailer_id": s.retailer_id, "retailer_name": s.retailer.retailer_name,
+                "language": s.language, "ended": s.ended, "outcome": s.outcome, "busy": self.busy,
+                "cart_status": s.cart.status, "cart_version": s.cart.version}
+
+    def state(self) -> dict:
+        s = self.session
+        view = "full" if s.identity_verified else "public"
+        turns = [{"role": e["role"], "text": e["text"], **({"asr_confidence": e["asr_confidence"]}
+                                                           if "asr_confidence" in e else {})}
+                 for e in s.transcript if e["kind"] == "turn"]
+        tools = [{"name": e["name"], "ok": bool(e["result"].get("ok")), "error": e["result"].get("error")}
+                 for e in s.transcript if e["kind"] == "tool"]
+        return {**self.summary(), "identity_verified": s.identity_verified, "dial": self.dial.model_dump(),
+                "brief": build_brief(s.repo, s.retailer_id, view, s.store).model_dump(exclude_none=True),
+                "cart": _cart_view(s), "transcript": turns, "tools": tools[-30:],
+                "order": s.order.model_dump(mode="json") if s.order else None, "usage": s.usage}
+
+
+class CallManager:
+    def __init__(self, provider_factory: Callable[[], LLMProvider] = get_provider):
+        self.provider_factory = provider_factory
+        self.calls: dict[str, LiveCall] = {}
+
+    def start(self, contact_id: str, at: str, date: Date | None = None, override_reason: str | None = None,
+              simulate: str = "answer") -> tuple[DialResult, LiveCall | None]:
+        res = Dialler(connect(config.DB_PATH)).dial(contact_id, at, date, override_reason, simulate)
+        if not res.connected:
+            return res, None
+        provider = self.provider_factory()          # raises LLMError when no key is configured
+        session = CallSession(res.retailer_id, db_path=config.DB_PATH)
+        call = LiveCall(session, Agent(session, provider), res)
+        self.calls[session.call_id] = call
+        with call.lock:
+            call.busy = True
+            try:
+                call.agent.start()
+            finally:
+                call.busy = False
+        return res, call
+
+    def get(self, call_id: str) -> LiveCall:
+        if call_id not in self.calls:
+            raise HTTPException(404, "Unknown call")
+        return self.calls[call_id]
+
+
+manager = CallManager()
+
+
+class StartCall(BaseModel):
+    contact_id: str
+    at: str
+    date: Date | None = None
+    override_reason: str | None = None
+    simulate: str = "answer"
+
+
+class Say(BaseModel):
+    text: str
+    asr_confidence: float | None = None
+
+
+@router.get("/console", response_class=HTMLResponse, include_in_schema=False)
+def console_page():
+    return PAGE.read_text(encoding="utf-8")
+
+
+@router.post("/calls", tags=["console"], summary="Dial through the gate and start the agent")
+def start_call(req: StartCall):
+    try:
+        res, call = manager.start(req.contact_id, req.at, req.date, req.override_reason, req.simulate)
+    except LLMError as e:
+        raise HTTPException(503, f"LLM not available: {e}") from None
+    except ValueError:
+        raise HTTPException(422, f"Invalid time {req.at!r}: use HH:MM") from None
+    return {"dial": res.model_dump(), "call": call.state() if call else None}
+
+
+@router.post("/calls/{call_id}/say", tags=["console"], summary="The retailer's words; returns the agent's reply")
+def say(call_id: str, req: Say):
+    call = manager.get(call_id)
+    if call.session.ended:
+        raise HTTPException(409, "Call has ended")
+    with call.lock:
+        call.busy = True
+        try:
+            reply = call.agent.respond(req.text, asr_confidence=req.asr_confidence)
+        finally:
+            call.busy = False
+    return {"reply": reply, "call": call.state()}
+
+
+@router.post("/calls/{call_id}/hangup", tags=["console"])
+def hangup(call_id: str):
+    call = manager.get(call_id)
+    with call.lock:
+        if not call.session.ended:
+            end_call(call.session, "HUNG_UP")
+    return call.state()
+
+
+@router.get("/calls", tags=["console"])
+def list_calls():
+    return [c.summary() for c in manager.calls.values()]
+
+
+@router.get("/calls/{call_id}", tags=["console"])
+def get_call(call_id: str):
+    return manager.get(call_id).state()
+
+
+def snapshot(call_id: str | None) -> dict:
+    conn = connect(config.DB_PATH)
+    try:
+        events = [e.model_dump() for e in Store(conn).list_events()][-50:]
+        orders = [o.model_dump(mode="json") for o in OrderStore(conn, export_dir=None).list()]
+    finally:
+        conn.close()
+    call = manager.calls.get(call_id) if call_id else None
+    return {"calls": [c.summary() for c in manager.calls.values()], "call": call.state() if call else None,
+            "events": events, "orders": orders}
+
+
+@router.websocket("/ws")
+async def ws(websocket: WebSocket, call_id: str | None = None):
+    await websocket.accept()
+    last = None
+    try:
+        while True:
+            snap = await asyncio.to_thread(snapshot, call_id)
+            body = json.dumps(snap, ensure_ascii=False, default=str)
+            digest = hashlib.md5(body.encode()).hexdigest()
+            if digest != last:
+                await websocket.send_text(body)
+                last = digest
+            await asyncio.sleep(PUSH_INTERVAL_S)
+    except (WebSocketDisconnect, RuntimeError):
+        return

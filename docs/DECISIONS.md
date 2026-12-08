@@ -248,6 +248,16 @@ Every significant decision in this project goes here: what we chose, why, what i
 
 ---
 
+## D-27 · Console: in-memory live calls, one WebSocket pushing change-detected snapshots
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `gtt/console.py` keeps live calls in an in-process `CallManager`, one lock per call so turns never interleave. Every call starts through the dialler gate (D-24). One WebSocket (`/ws?call_id=`) rebuilds a snapshot every 250 ms (call list, selected call, events, orders) and sends it only when its hash changes. The page is a single static HTML file with vanilla JS. The operator types the retailer's side; an "unclear audio" tick sends `asr_confidence=0.3` (D-26).
+- **Why:** Meets "cart reflects changes within 1 s" and "events appear as created" with no event bus: tool calls change session state in place, and the next 250 ms tick picks it up, including mid-turn changes. Minimal by design (D-08); voice (#32) will register its sessions in the same manager, so the same panels show voice calls.
+- **Trade-offs:** Polling the DB every 250 ms per open tab is wasteful at scale but trivial for a demo with one or two tabs. Live calls are lost on server restart; orders and events are not, because they are in SQLite. No authentication: local demo only.
+- **Rejected:** A front-end framework build (time, and the brief says UI polish doesn't matter). Server-sent events plus REST polling (two mechanisms instead of one). Pushing from inside tools (couples business code to the UI).
+
+---
+
 ## How to add a decision
 Copy this template, use the next number, and add the line to the summary in README if it's significant.
 

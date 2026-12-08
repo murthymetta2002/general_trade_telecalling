@@ -104,3 +104,9 @@ def post_dial(req: DialRequest):
 @app.get("/dial/log", tags=["dialler"], summary="Audit log of dial attempts, newest first")
 def dial_log(limit: int = 100):
     return Dialler(connect(config.DB_PATH)).log(limit)
+
+
+# ---------------------------------------------------------------- ops console (#39)
+from gtt.console import router as console_router  # noqa: E402
+
+app.include_router(console_router)

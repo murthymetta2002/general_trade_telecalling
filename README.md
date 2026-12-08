@@ -26,12 +26,14 @@ python -m gtt.chat --retailer R003               # text call; goes through the d
 python -m gtt.chat --retailer R080 --no-answer   # simulate no answer -> retry in another window
 python -m gtt.chat --retailer R003 --at 10:15 --override "asked for a morning call"
 
-uvicorn gtt.api:app --reload    # /plan, /dial, /dial/log, /orders, /events  (docs at /docs)
+uvicorn gtt.api:app --reload    # console at http://127.0.0.1:8000/console ; API docs at /docs
 
 pytest                          # offline tests (no API keys needed)
 pytest -m live                  # scenario suite against the real LLM (needs GEMINI_API_KEY)
 python -m gtt.eval.run --scenario CS01 --mode persona
 ```
+
+![Ops console](docs/img/console.png)
 
 ## Status
 3-day sprint (Dec 9–11, 2026). Planning complete; Day 1 builds the text agent end-to-end.

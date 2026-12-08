@@ -29,6 +29,7 @@ class PlannedCall(BaseModel):
     rank: int = 0
     retailer_id: str
     retailer_name: str
+    contact_id: str = ""
     language: str
     window: str
     callback_time: str | None = None
@@ -92,7 +93,8 @@ def plan_calls(repo: Repo, store: Store | None = None, date: Date | None = None)
         if share < 0.8:
             codes.append("LOW_STOCK_SHARE")
         planned.append(PlannedCall(
-            retailer_id=r.retailer_id, retailer_name=r.retailer_name, language=r.preferred_language,
+            retailer_id=r.retailer_id, retailer_name=r.retailer_name, contact_id=r.synthetic_contact_id,
+            language=r.preferred_language,
             window=window, callback_time=cb.time if cb else None, due_ratio=due, in_stock_share=share,
             typical_order_value_inr=prefs.typical_order_value_inr,
             priority=round(due * prefs.typical_order_value_inr * share, 1), attempt=attempts + 1,

@@ -14,6 +14,9 @@ dev = ["pytest"]
 [tool.setuptools.packages.find]
 include = ["gtt*"]
 
+[tool.setuptools.package-data]
+gtt = ["static/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
