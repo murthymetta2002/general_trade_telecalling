@@ -6,6 +6,7 @@ All data in `data/` is synthetic and illustrative. No real calls are placed: out
 
 - Plan and architecture: [docs/PLAN.md](docs/PLAN.md)
 - Requirements traceability (every FR/NFR → design → issue → test): [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
+- Data-quality report (generated): [docs/data_quality.md](docs/data_quality.md)
 - Decision log (choices, reasoning, trade-offs, rejected alternatives): [docs/DECISIONS.md](docs/DECISIONS.md)
 - Work tracking: GitHub issues. Epics are parent issues with user stories as sub-issues.
 
