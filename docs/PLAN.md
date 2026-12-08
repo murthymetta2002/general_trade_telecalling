@@ -33,7 +33,7 @@ Around the agent:
                             │ WebRTC audio                    │ REST / WebSocket
 ┌───────────────────────────┴──────────────┐   ┌──────────────┴──────────────────────────────┐
 │ Voice pipeline (Pipecat)                 │   │ Backend (FastAPI)                           │
-│ Silero VAD → STT (Sarvam Saarika)        │   │  Call planner (when to call)                │
+│ Silero VAD → STT (Sarvam Saaras)         │   │  Call planner (when to call)                │
 │   → LLM orchestrator (tool calling)      │◄─►│  Context builder (pre-call brief)           │
 │   → TTS (Sarvam Bulbul), barge-in        │   │  Recommender (what / how much / cross-sell) │
 │ Language state, ASR confidence, latency  │   │  Order service (cart state machine,         │
@@ -50,8 +50,8 @@ Around the agent:
 | Layer | Choice | Why / fallback |
 |---|---|---|
 | Voice framework | **Pipecat** (Python, open source) with SmallWebRTC browser transport | Handles VAD, streaming and barge-in; runs locally, so no real phone numbers are needed (the brief requires calls to be simulated). Fallback: LiveKit Agents. |
-| STT | **Sarvam Saarika** (Indic + code-mixed speech, language detection) | Fallback: Deepgram / Google STT. Assamese support must be checked; if missing, use Google STT for `as-IN` or fall back to Hindi/Bengali after offering. |
-| TTS | **Sarvam Bulbul** (Indic voices) | Fallback: Google / ElevenLabs. |
+| STT | **Sarvam Saaras** (current model; Saarika is legacy). Indic + code-mixed speech, 23 languages including Assamese | Language code passed explicitly from `Preferred_Language` (Sarvam warns short Assamese is detected as Bengali); auto-detect only for switches to English or Hindi. Coverage of all 10 languages verified on Day 1 (#52). |
+| TTS | **Sarvam Bulbul** (10 Indian languages + English) | Assamese not confirmed. The Day-1 spike (#52) tests an `as-IN` voice from another vendor; otherwise a documented policy (offer Hindi or English and log the preference for a human follow-up). |
 | LLM | **Google Gemini via Google AI Studio (free-tier key)**, using the `google-genai` SDK with function calling and streaming, behind a provider interface | Use a Flash-class model for low voice latency. The exact model is chosen on Day 1 from the models the key can access, by testing tool-calling reliability and latency. Fallbacks behind the same interface: Sarvam's chat model or another provider. |
 | Backend | FastAPI, Pydantic models, SQLite | Same code path for voice, text CLI and eval harness. |
 | Console | FastAPI-served single page (vanilla JS / HTMX) | Deliberately minimal. |
@@ -59,7 +59,7 @@ Around the agent:
 
 ### Agent tools (the only way the LLM touches data or state)
 
-`verify_identity`, `get_retailer_context`, `search_product`, `check_stock`, `get_recommendations`, `add_item`, `update_item`, `remove_item`, `read_back_order`, `confirm_order`, `cancel_order`, `schedule_callback`, `log_complaint`, `escalate_to_human`, `mark_do_not_call`, `log_market_insight`, `end_call`.
+`verify_identity`, `get_retailer_context`, `note_shelf_stock`, `get_product_info`, `search_product`, `check_stock`, `get_recommendations`, `add_item`, `update_item`, `remove_item`, `read_back_order`, `confirm_order`, `cancel_order`, `schedule_callback`, `log_complaint`, `escalate_to_human`, `mark_do_not_call`, `log_market_insight`, `end_call`.
 
 Guardrails in code:
 
@@ -127,12 +127,12 @@ Reference date = inventory snapshot date **2026-11-20**. `Days_Since_Last_Order`
 
 | Milestone | When | Outcome | Stories |
 |---|---|---|---|
-| **M1 Text agent end-to-end** | Day 1 | Data loaded, sales brain, order service, LLM + tools; a full order completed in the text CLI; scripted simulator running. | #9–#26, #30 |
-| **M2 Voice agent and exceptions** | Day 2 | Sarvam voice in the browser (Hindi/English + 2 Indic languages), barge-in, language switching, exception and clarification flows, dialler and minimal console. | #27–#29, #32–#36, #38, #39 |
-| **M3 Hardened and evaluated** | Day 3 AM | 19 dataset + 6 surprise scenarios automated and passing; surprise presets; metrics. | #31, #40, #42 (#41 stretch) |
+| **M1 Text agent end-to-end** | Day 1 | Data loaded, sales brain, order service, LLM + tools; a full order completed in the text CLI; scripted simulator running. | #9–#26, #30, #49, #52 |
+| **M2 Voice agent and exceptions** | Day 2 | Sarvam voice in the browser (Hindi/English + 2 Indic languages), barge-in, language switching, exception and clarification flows, dialler and minimal console. | #27–#29, #32–#36, #38, #39, #50, #51 |
+| **M3 Hardened and evaluated** | Day 3 AM | 19 dataset + 6 surprise scenarios automated and passing; surprise presets; metrics. | #31, #40, #41, #42 |
 | **M4 Submission** | Day 3 PM | Deliverables B–E, demo video, rehearsed live demo. | #43–#48 |
 
-Not planned for the sprint: #37 real telephony (moved to the Post-hackathon milestone) and #41 full 10-language sweep (stretch; 4 languages are covered in M2).
+Not planned for the sprint: #37 real telephony (moved to Post-hackathon; the brief allows simulated calls, so this is not a requirement gap). The 10-language sweep (#41) is in scope because language adaptation is a functional requirement. Requirements coverage is tracked in [REQUIREMENTS.md](REQUIREMENTS.md).
 
 Sprint rules:
 - **Cut-off at the end of Day 1:** if the text agent can't complete an order, Day 2 morning goes to that, not voice.

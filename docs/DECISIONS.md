@@ -54,7 +54,7 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Rejected:** LiveKit Agents (good, but needs a LiveKit server or cloud; kept as fallback). Twilio or Exotel telephony from day one (consent, number setup and cost; moved to stretch, #37). Hand-rolled WebSocket audio (too much plumbing for 3 days).
 
 ## D-05 · Speech-to-text and text-to-speech: Sarvam (Saarika STT, Bulbul TTS)
-**Status:** Accepted · 2026-12-08
+**Status:** Accepted, model detail superseded by D-19 · 2026-12-08
 
 - **Decision:** Sarvam for both directions, with voice and language set per retailer and switched mid-call.
 - **Why:** Built for Indian languages and code-mixed Hinglish speech, which a kirana retailer uses (C6). The user already has a key (C9).
@@ -142,7 +142,7 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Rejected:** Manual testing only (can't repeat it in 3 days). An LLM judge as the main pass signal (costly under free-tier limits, and non-deterministic).
 
 ## D-16 · Scope cuts for the 3-day sprint
-**Status:** Accepted · 2026-12-08
+**Status:** Partly superseded by D-18 (10-language sweep back in scope) · 2026-12-08
 
 - **Decision:** Real telephony (#37) moved to Post-hackathon. The full 10-language sweep (#41) became a stretch goal; 4 languages are covered by voice. Deliverable docs are written on Day 3 PM from the existing plan. A backup demo video is recorded at the end of Day 2. Checkpoint: if the text agent isn't working by the end of Day 1, Day 2 morning goes to fixing it.
 - **Why:** C1 and C7: a working core agent beats breadth.
@@ -156,6 +156,22 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Why:** The code needs the data. The brief is the company's document. Keys must never be committed.
 - **Trade-offs:** Evaluators need access granted, or the repo made public at submission time.
 - **Rejected:** A public repo from day one.
+
+## D-18 · Requirements baseline: full traceability, no functional cuts
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** Every functional requirement in the brief and 17 derived non-functional requirements are mapped to design, issues and a verification method in [REQUIREMENTS.md](REQUIREMENTS.md). The audit found 13 gaps; all were closed by adding acceptance criteria to 13 stories and creating #49 (product Q&A), #50 (objections), #51 (graceful degradation) and #52 (language-coverage spike). The 10-language sweep (#41) is back in scope.
+- **Why:** The user asked for no compromise on requirements. Language adaptation and objection handling are explicitly in the brief's functional table, so they can't be stretch goals.
+- **Trade-offs:** About 1.5 extra days of story points in a 3-day sprint. Absorbed by keeping the console minimal (D-08), writing docs from the plan (D-16) and cutting only non-requirements (real telephony).
+- **Rejected:** Keeping #41 as a stretch goal; leaving objection handling implicit in the exception flows.
+
+## D-19 · STT model: Sarvam Saaras with explicit language codes
+**Status:** Accepted · 2026-12-09 · *Supersedes the Saarika detail in D-05*
+
+- **Decision:** Use Sarvam's current STT model (Saaras), passing the language code from `Preferred_Language` and allowing auto-detect only for switches to English or Hindi. TTS stays Bulbul; the Assamese TTS fallback is decided in #52.
+- **Why:** Sarvam's docs list Saarika v2.5 as legacy and Saaras as covering 23 languages including Assamese. Sarvam's changelog warns that short Assamese is often detected as Bengali.
+- **Trade-offs:** Explicit codes make unexpected switches to a third language less smooth. That's acceptable: the brief's switching scenario is Hindi → English.
+- **Rejected:** Pure auto-detect (misdetects Assamese); Saarika (legacy).
 
 ---
 
