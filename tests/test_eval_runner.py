@@ -17,6 +17,7 @@ def say(t):
 def test_catalogue_complete():
     assert [s for s in SCENARIOS if s.startswith("CS")] == [f"CS{i:02d}" for i in range(1, 20)]
     assert [s for s in SCENARIOS if s.startswith("SS")] == [f"SS{i}" for i in range(1, 7)]
+    assert [s for s in SCENARIOS if s.startswith("OB")] == [f"OB{i}" for i in range(1, 7)]
     assert all(sc.checks and sc.turns and sc.persona for sc in SCENARIOS.values())
 
 
@@ -83,4 +84,17 @@ def test_cs02_busy_callback(db_path):
         say("Theek hai, 5 baje call karenge."), T("end_call", outcome="CALLBACK"), say("Dhanyavaad."),
     ])
     fs = run_scenario(SCENARIOS["CS02"], agent, db_path)
+    assert fs.passed, fs.failures
+
+
+def test_ob5_delivery_objection_scripted(db_path):
+    agent = ScriptedProvider([
+        say("Namaste! Kya Friends Provisions ke maalik bol rahe hain?"), T("verify_identity", is_retailer=True),
+        say("Dhanyavaad. Do minute hain?"),
+        T("report_signal", signal="DELIVERY_ISSUE", detail="Last delivery 5 days late"),
+        say("Maaf kijiye, main yeh distributor team tak pahunchata hoon. Kya abhi order dena chahenge?"),
+        T("log_not_interested", reason="Wants delivery fixed first"),
+        say("Bilkul samajh sakta hoon. Team aapse sampark karegi."), T("end_call"), say("Dhanyavaad."),
+    ])
+    fs = run_scenario(SCENARIOS["OB5"], agent, db_path)
     assert fs.passed, fs.failures

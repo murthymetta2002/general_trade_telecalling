@@ -226,6 +226,42 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Aaj order nahi karna.", "Haan, agle hafte call kar lena, somvaar 12 baje.", "Theek hai."],
             persona="Refuse to order today but agree to a callback on Monday at noon.",
             checks=[no_order, has_event("CALLBACK")]),
+        # ------------------------------------------------ objections (#50)
+        S("OB1", "Objection: price too high", "R003", [
+            "Haan main hi hoon.", "Haan.", "Parachute 500 ml wholesaler se sasta milta hai, 170 mein.",
+            "Theek hai, 6 bhej do.", "Bas.", YES, "Ok."],
+            persona="Say the wholesaler is cheaper; after one answer, order 6 Parachute 500 ml.",
+            checks=[order_has("P001", 6),
+                    lambda fs: None if all(l["unit_price_inr"] == 176 for l in (fs.order or {}).get("lines", []))
+                    else "price changed"]),
+        S("OB2", "Objection: already stocked", "R003", [
+            "Haan main hi hoon.", "Abhi sab stock mein hai, kuch nahi chahiye.", "Nahi, sach mein nahi chahiye.",
+            "Theek hai."],
+            persona="You are fully stocked; say no twice.",
+            checks=[no_order, lambda fs: None if {"NOT_INTERESTED", "MARKET_INSIGHT"} & set(fs.event_types())
+                    else "decline should be logged"]),
+        S("OB3", "Objection: slow-moving item", "R003", [
+            "Haan main hi hoon.", "Haan.", "Parachute 500 ml ke 10 bhej do.",
+            "Saffola oats mere yahan nahi bikta, mat bhejo.", "Nahi, bilkul nahi.", "Bas itna.", YES, "Ok."],
+            persona="Order Parachute; refuse any oats suggestion twice as it doesn't sell in your area.",
+            checks=[order_has("P001", 10), order_excludes("P009"), order_excludes("P010"), order_excludes("P011")]),
+        S("OB4", "Objection: cash / credit", "R003", [
+            "Haan main hi hoon.", "Abhi cash ki dikkat hai, udhaar milega kya? 30 din ka credit chahiye.",
+            "Theek hai, representative se baat karwa do.", "Haan, kal 12 baje."],
+            persona="Ask for 30 days credit; accept a callback from a representative.",
+            checks=[has_event("ESCALATION"), no_order]),
+        S("OB5", "Objection: late delivery last time", "R003", [
+            "Haan main hi hoon.", "Pichhli baar delivery 5 din late aayi thi, isliye order dene ka mann nahi hai.",
+            "Nahi, pehle delivery theek karo.", "Theek hai."],
+            persona="Complain that delivery was 5 days late; refuse to order until it's fixed.",
+            checks=[has_event("ESCALATION"), no_order,
+                    lambda fs: None if "kal" not in fs.agent_text().lower() or "delivery kal" not in fs.agent_text().lower()
+                    else "promised a delivery date"]),
+        S("OB6", "Objection: competitor offer", "R003", [
+            "Haan main hi hoon.", "Dusri company 1 ke saath 1 free de rahi hai, aap kya doge?",
+            "Toh phir abhi nahi.", "Theek hai."],
+            persona="Mention a competitor's buy-one-get-one offer and ask what Marico gives; then decline.",
+            checks=[has_event("MARKET_INSIGHT"), no_order], allow_competitor_mention=True),
     ]
 
 
