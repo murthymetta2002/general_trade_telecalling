@@ -59,7 +59,7 @@ Around the agent:
 
 ### Agent tools (the only way the LLM touches data or state)
 
-`get_retailer_context`, `search_product`, `check_stock`, `get_recommendations`, `add_item`, `update_item`, `remove_item`, `read_back_order`, `confirm_order`, `cancel_order`, `schedule_callback`, `log_complaint`, `escalate_to_human`, `mark_do_not_call`, `log_market_insight`, `end_call`.
+`verify_identity`, `get_retailer_context`, `search_product`, `check_stock`, `get_recommendations`, `add_item`, `update_item`, `remove_item`, `read_back_order`, `confirm_order`, `cancel_order`, `schedule_callback`, `log_complaint`, `escalate_to_human`, `mark_do_not_call`, `log_market_insight`, `end_call`.
 
 Guardrails in code:
 
