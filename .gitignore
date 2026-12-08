@@ -11,3 +11,4 @@ recordings/
 node_modules/
 !.env.example
 orders/
+logs/

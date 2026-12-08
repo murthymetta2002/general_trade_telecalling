@@ -1,0 +1,147 @@
+"""LLM provider interface (#24).
+
+Provider-neutral messages:
+  {"role": "user", "text": str}
+  {"role": "assistant", "text": str, "tool_calls": [{"id", "name", "args"}], "raw": <provider object>}
+  {"role": "tool", "results": [{"id", "name", "result": dict}]}
+Providers: GeminiProvider (google-genai, default), ScriptedProvider (deterministic test double).
+Every call has a timeout; HTTP 429/5xx are retried with exponential backoff (NFR-05, NFR-17).
+"""
+from __future__ import annotations
+
+import random
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Protocol
+
+from gtt import config
+
+
+@dataclass
+class ToolCall:
+    name: str
+    args: dict
+    id: str | None = None
+
+
+@dataclass
+class LLMResponse:
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    raw: Any = None
+    usage: dict = field(default_factory=dict)
+
+
+class LLMError(RuntimeError):
+    """Raised when the provider still fails after retries. The agent degrades gracefully (#51)."""
+
+
+class LLMProvider(Protocol):
+    name: str
+    model: str
+
+    def generate(self, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse: ...
+
+
+def with_retries(fn: Callable[[], LLMResponse], *, attempts: int = 4, base_delay: float = 0.8,
+                 retryable: Callable[[Exception], bool], sleep: Callable[[float], None] = time.sleep) -> LLMResponse:
+    last: Exception | None = None
+    for i in range(attempts):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            if not retryable(e) or i == attempts - 1:
+                break
+            sleep(base_delay * (2 ** i) + random.uniform(0, 0.25))
+    raise LLMError(f"LLM call failed: {last}") from last
+
+
+class GeminiProvider:
+    """Google Gemini through the google-genai SDK with manual function calling."""
+    name = "gemini"
+
+    def __init__(self, model: str | None = None, api_key: str | None = None, timeout_s: float = 20.0,
+                 temperature: float = 0.3):
+        from google import genai
+        from google.genai import types
+        key = api_key or config.GEMINI_API_KEY
+        if not key:
+            raise LLMError("GEMINI_API_KEY is not set. Copy .env.example to .env and add the key.")
+        self.types = types
+        self.model = model or config.LLM_MODEL
+        self.temperature = temperature
+        self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000)))
+
+    def _contents(self, messages: list[dict]):
+        t = self.types
+        out = []
+        for m in messages:
+            if m["role"] == "user":
+                out.append(t.Content(role="user", parts=[t.Part(text=m["text"])]))
+            elif m["role"] == "assistant":
+                if m.get("raw") is not None:
+                    out.append(m["raw"])  # keeps thought signatures intact
+                else:
+                    parts = [t.Part(text=m["text"])] if m.get("text") else []
+                    parts += [t.Part(function_call=t.FunctionCall(name=c["name"], args=c["args"], id=c.get("id")))
+                              for c in m.get("tool_calls", [])]
+                    out.append(t.Content(role="model", parts=parts))
+            elif m["role"] == "tool":
+                out.append(t.Content(role="tool", parts=[
+                    t.Part(function_response=t.FunctionResponse(name=r["name"], id=r.get("id"),
+                                                                response={"result": r["result"]}))
+                    for r in m["results"]]))
+        return out
+
+    def generate(self, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
+        t = self.types
+        decls = [t.FunctionDeclaration(name=x["name"], description=x["description"],
+                                       parameters_json_schema=x["parameters"]) for x in tools]
+        cfg = t.GenerateContentConfig(
+            system_instruction=system, temperature=self.temperature,
+            tools=[t.Tool(function_declarations=decls)] if decls else None,
+            automatic_function_calling=t.AutomaticFunctionCallingConfig(disable=True))
+
+        def call() -> LLMResponse:
+            resp = self.client.models.generate_content(model=self.model, contents=self._contents(messages),
+                                                       config=cfg)
+            cand = resp.candidates[0] if resp.candidates else None
+            calls = [ToolCall(name=fc.name, args=dict(fc.args or {}), id=fc.id) for fc in (resp.function_calls or [])]
+            text = "".join(p.text for p in (cand.content.parts if cand and cand.content and cand.content.parts else [])
+                           if getattr(p, "text", None) and not getattr(p, "thought", False))
+            um = resp.usage_metadata
+            usage = {"input_tokens": getattr(um, "prompt_token_count", 0) or 0,
+                     "output_tokens": getattr(um, "candidates_token_count", 0) or 0} if um else {}
+            return LLMResponse(text=text.strip(), tool_calls=calls, raw=cand.content if cand else None, usage=usage)
+
+        def retryable(e: Exception) -> bool:
+            code = getattr(e, "code", None) or getattr(e, "status_code", None)
+            return code in (408, 429, 500, 502, 503, 504) or "timed out" in str(e).lower() \
+                or "timeout" in type(e).__name__.lower()
+
+        return with_retries(call, retryable=retryable)
+
+
+class ScriptedProvider:
+    """Deterministic stand-in: each turn returns the next scripted LLMResponse (or a callable producing one)."""
+    name = "scripted"
+    model = "scripted"
+
+    def __init__(self, script: list[LLMResponse | Callable[[str, list[dict]], LLMResponse]]):
+        self.script = list(script)
+        self.calls: list[dict] = []
+
+    def generate(self, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
+        self.calls.append({"system": system, "messages": list(messages), "tools": [t["name"] for t in tools]})
+        if not self.script:
+            return LLMResponse(text="(script exhausted)")
+        step = self.script.pop(0)
+        return step(system, messages) if callable(step) else step
+
+
+def get_provider(name: str | None = None) -> LLMProvider:
+    name = name or config.LLM_PROVIDER
+    if name == "gemini":
+        return GeminiProvider()
+    raise LLMError(f"Unknown LLM provider {name!r}")

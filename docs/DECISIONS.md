@@ -173,6 +173,37 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Trade-offs:** Explicit codes make unexpected switches to a third language less smooth. That's acceptable: the brief's switching scenario is Hindi → English.
 - **Rejected:** Pure auto-detect (misdetects Assamese); Saarika (legacy).
 
+## D-20 · The LLM passes the retailer's words; code resolves products and quantities
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `add_item` takes the retailer's own words (product='Parachute 500 ml', quantity='pandrah'). A deterministic resolver (`gtt/orders/understand.py`) maps them to a SKU and quantity, or returns a clarification question. The LLM never picks a SKU ID or converts units on its own.
+- **Why:** CS07, CS11, CS12 and CS18 require "don't guess". A tested resolver (45-case table) is predictable; LLM unit conversion isn't.
+- **Trade-offs:** The alias tables must cover how retailers speak, including regional words. Phrasing they don't cover produces a clarifying question rather than an error, so the failure mode is safe.
+- **Rejected:** Letting the LLM output SKU IDs directly (it can hallucinate a SKU or convert "box" silently).
+
+## D-21 · Order confirmation must quote the retailer's last words, without negation
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `confirm_order(retailer_words)` succeeds only if the cart was read back at its current version, the quoted words appear in the retailer's last utterance, and that utterance has no negation word (nahi, no, mat, illa, nako, kaadu, ...).
+- **Why:** C5 (explicit confirmation). It stops the LLM from confirming on its own initiative or on a "haan... nahi ruko" reply. It works across languages without a "yes" dictionary per language.
+- **Trade-offs:** A retailer who says "no problem, confirm" is blocked because of "no" and gets asked again. That's the safe direction.
+- **Rejected:** Trusting the LLM's judgement of "yes"; a per-language affirmative word list (incomplete for 10 languages).
+
+## D-22 · Order IDs allocated optimistically with retry
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `ORD-<business date>-<n>` with n = count + 1, retried on a UNIQUE conflict.
+- **Why:** The concurrent-session test (NFR-10) found two parallel calls producing the same ID. Retrying on the database's UNIQUE key is the smallest correct fix for SQLite.
+- **Trade-offs:** IDs are sequential per database, not globally unique across distributors. At scale the OMS or a sequence service assigns IDs (#44).
+- **Rejected:** Random UUID order IDs (harder for distributors to read out on the phone).
+
+## D-23 · Default LLM model is a placeholder until the Day-1 spike
+**Status:** Proposed · 2026-12-09
+
+- **Decision:** `GTT_LLM_MODEL` defaults to `gemini-2.5-flash` in `.env.example`. The real choice is made when the Gemini key is available, by running the scenario suite and measuring latency (#24 spike).
+- **Why:** No key was available during the autonomous build session, so the Gemini adapter is exercised only through a scripted stand-in.
+- **Trade-offs:** The adapter's live behaviour (function-call round trips, thought signatures) is unverified until the spike.
+
 ---
 
 ## How to add a decision
