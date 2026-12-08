@@ -24,3 +24,7 @@ markers = [
   "live: needs real API keys",
 ]
 addopts = "-m 'not live'"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

@@ -179,7 +179,8 @@ def main() -> None:
         (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"results and call logs in {out}")
     if a.report:
-        write_eval_report(results, log_dir, provider, label=str(out.relative_to(config.ROOT) if out else "run"))
+        write_eval_report(results, log_dir, provider, label=str(out.relative_to(config.ROOT) if out else "run"),
+                          db_path=a.db)
 
 
 def results_table(results: list[dict], provider_label: str) -> str:
@@ -192,11 +193,12 @@ def results_table(results: list[dict], provider_label: str) -> str:
     return "\n".join(lines)
 
 
-def write_eval_report(results: list[dict], log_dir: Path | None, provider, label: str) -> None:
+def write_eval_report(results: list[dict], log_dir: Path | None, provider, label: str,
+                      db_path: Path | str | None = None) -> None:
     from gtt.eval import metrics
     metrics.write_section("scenarios", results_table(results, f"{provider.name} / {provider.model}"))
     if log_dir:
-        agg = metrics.aggregate(metrics.collect(log_dir))
+        agg = metrics.aggregate(metrics.collect(log_dir, db_path))
         metrics.write_report(metrics.render(agg, f"{len(results)} scenario calls in {label}"))
     print(f"report updated: {metrics.REPORT}")
 

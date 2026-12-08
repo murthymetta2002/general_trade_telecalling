@@ -112,7 +112,7 @@ def test_suite_report_from_run_logs(runs, tmp_path, monkeypatch):
                 "call_id": s1.call_id, "failures": []},
                {"id": "CS07", "name": "Boxes", "mode": "scripted", "passed": False, "outcome": "ENDED",
                 "call_id": "x", "failures": ["took 10 boxes as 10 pieces | bad"]}]
-    run_mod.write_eval_report(results, logs, ScriptedProvider([]), label="runs/test")
+    run_mod.write_eval_report(results, logs, ScriptedProvider([]), label="runs/test", db_path=db)
     text = report.read_text(encoding="utf-8")
     assert "**1/2 passed**" in text and "✅ PASS" in text and "❌ FAIL" in text
     assert "took 10 boxes as 10 pieces / bad" in text          # pipes escaped for the table

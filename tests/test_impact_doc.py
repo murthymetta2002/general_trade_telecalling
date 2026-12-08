@@ -5,11 +5,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_impact_doc_matches_evidence():
+def test_impact_doc_matches_evidence(db_path):  # fixture DB: CI has no local gtt.db
     spec = importlib.util.spec_from_file_location("impact_evidence", ROOT / "scripts" / "impact_evidence.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    e = mod.evidence()
+    e = mod.evidence(db_path)
     doc = (ROOT / "docs" / "impact.md").read_text(encoding="utf-8")
     expected = [
         f"{e['planned_today']} of the {e['callable']} callable retailers",

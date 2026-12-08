@@ -21,8 +21,8 @@ from gtt.data.repo import Repo  # noqa: E402
 from gtt.orders.pricing import price_order  # noqa: E402
 
 
-def evidence() -> dict:
-    repo = Repo(conn=connect())
+def evidence(db_path: str | Path | None = None) -> dict:
+    repo = Repo(conn=connect(db_path))
     retailers = repo.list_retailers()
     products = repo.list_products()
     callable_ = [r for r in retailers if not repo.get_preferences(r.retailer_id).do_not_call]
