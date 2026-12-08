@@ -52,7 +52,7 @@ Around the agent:
 | Voice framework | **Pipecat** (Python, open source) with SmallWebRTC browser transport | Handles VAD, streaming and barge-in; runs locally, so no real phone numbers are needed (the brief requires calls to be simulated). Fallback: LiveKit Agents. |
 | STT | **Sarvam Saarika** (Indic + code-mixed speech, language detection) | Fallback: Deepgram / Google STT. Assamese support must be checked; if missing, use Google STT for `as-IN` or fall back to Hindi/Bengali after offering. |
 | TTS | **Sarvam Bulbul** (Indic voices) | Fallback: Google / ElevenLabs. |
-| LLM | **Claude Sonnet 5.5** (`claude-sonnet-5-5`) with tool use and streaming, behind a provider interface | Test Haiku 5.5 for latency; pick per measured p50/p95. |
+| LLM | **Google Gemini via Google AI Studio (free-tier key)**, using the `google-genai` SDK with function calling and streaming, behind a provider interface | Use a Flash-class model for low voice latency. The exact model is chosen on Day 1 from the models the key can access, by testing tool-calling reliability and latency. Fallbacks behind the same interface: Sarvam's chat model or another provider. |
 | Backend | FastAPI, Pydantic models, SQLite | Same code path for voice, text CLI and eval harness. |
 | Console | FastAPI-served single page (vanilla JS / HTMX) | Deliberately minimal. |
 | Tests / eval | pytest, scenario runner with scripted and LLM-played retailers | Pass criteria checked from the final state (order JSON plus events), not from transcripts. |
@@ -158,6 +158,7 @@ Critical path: data → order service → tools → text agent → voice → eva
 | LLM breaks a rule | Rules live in tools, not prompts; scenario suite runs on every change. |
 | Assamese / Odia voice quality | Verify vendor coverage early; document the fallback. |
 | API keys or credits run out before the demo | Record the demo video early; text-mode fallback for the live demo. |
+| Gemini free-tier rate limits (requests per minute and per day) | Throttle and retry with backoff in the provider layer; run the scenario suite in scripted mode with 1 run per scenario during development and 3 runs only before the demo; avoid heavy test runs on demo day. Data is synthetic, so free-tier data terms are acceptable for the prototype. |
 
 ## 10. How work is tracked
 
