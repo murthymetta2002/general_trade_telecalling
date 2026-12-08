@@ -140,8 +140,29 @@ class ScriptedProvider:
         return step(system, messages) if callable(step) else step
 
 
+class FaultInjectingProvider:
+    """Wraps a provider and fails on purpose (GTT_FAULT=llm, optionally after N good calls) for resilience tests (#51)."""
+
+    def __init__(self, inner: LLMProvider, after_calls: int = 0):
+        self.inner, self.after, self.n = inner, after_calls, 0
+        self.name, self.model = f"{inner.name}+fault", inner.model
+
+    def generate(self, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
+        self.n += 1
+        if self.n > self.after:
+            raise LLMError("Injected fault: LLM unavailable (GTT_FAULT=llm)")
+        return self.inner.generate(system, messages, tools)
+
+
 def get_provider(name: str | None = None) -> LLMProvider:
+    import os
     name = name or config.LLM_PROVIDER
     if name == "gemini":
-        return GeminiProvider()
-    raise LLMError(f"Unknown LLM provider {name!r}")
+        provider: LLMProvider = GeminiProvider()
+    else:
+        raise LLMError(f"Unknown LLM provider {name!r}")
+    fault = os.getenv("GTT_FAULT", "")
+    if fault.startswith("llm"):
+        after = int(fault.split(":")[1]) if ":" in fault else 0
+        provider = FaultInjectingProvider(provider, after)
+    return provider

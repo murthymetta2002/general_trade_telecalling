@@ -502,5 +502,9 @@ def run_tool(s: CallSession, name: str, args: dict) -> dict:
         result = fail("NOT_FOUND", e.speakable)
     except CartError as e:
         result = e.as_dict()
+    except Exception as e:  # noqa: BLE001 - a broken tool must never end the call silently (#51)
+        s.log("tool_exception", name=name, error=f"{type(e).__name__}: {e}")
+        result = fail("INTERNAL_ERROR", "Something went wrong on our side. Apologise briefly; do not guess. "
+                      "If it repeats, offer a callback.")
     s.log("tool", name=name, args=args, result=result)
     return result

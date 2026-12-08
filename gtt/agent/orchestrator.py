@@ -62,6 +62,8 @@ class Agent:
                 resp = self.llm.generate(system_prompt(self.s), self.messages, tool_schemas())
             except LLMError as e:
                 return self._degrade(str(e))
+            except Exception as e:  # noqa: BLE001 - unexpected provider/SDK error: degrade, never crash (#51)
+                return self._degrade(f"{type(e).__name__}: {e}")
             self.s.usage["llm_calls"] += 1
             for k in ("input_tokens", "output_tokens"):
                 self.s.usage[k] += resp.usage.get(k, 0)
