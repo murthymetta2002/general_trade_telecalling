@@ -223,6 +223,16 @@ Every significant decision in this project goes here: what we chose, why, what i
 
 ---
 
+## D-25 · Scale plan is a reproducible model; provision 2× computed peak; judge on cost per order
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** All capacity and cost numbers in [scale.md](scale.md) come from `scripts/cost_model.py`, and a test fails if the doc drifts from the script. Capacity is provisioned at about 2× the computed peak (7,000 concurrent calls). The headline metric is **cost per confirmed order**, compared with a human telecaller baseline. At scale: model routing, prompt caching, and stock reserved at confirmation.
+- **Why:** Vendor prices and behaviour (connect rate, call length, order rate) are uncertain. A script lets Marico replace each assumption with pilot measurements in one place. The evening window holds 40% of retailers, so peak capacity, not the daily average, sets the cost of the infrastructure.
+- **Trade-offs:** Base case uses public list prices (STT ₹30/h, Bulbul v3 ₹30/10K, Gemini 2.5 Flash $0.30/$2.50 per M tokens, telephony ₹0.90/min estimate), which overstates cost at volume. At list prices, AI cost per call is close to a human's (₹13.6 vs ₹15.6); the case for scale rests on the levers (₹6.7 per call) and on elastic, consistent capacity, and the doc says so plainly.
+- **Rejected:** A single headline "cost per call" without sensitivity (hides that order rate dominates). Sizing from the daily average (2,188 concurrent), which would fail every evening.
+
+---
+
 ## How to add a decision
 Copy this template, use the next number, and add the line to the summary in README if it's significant.
 

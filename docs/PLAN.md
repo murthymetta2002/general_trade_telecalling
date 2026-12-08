@@ -144,6 +144,8 @@ Critical path: data → order service → tools → text agent → voice → eva
 
 ## 8. Scale to 5 lakh outlets a day (deliverable B2, outline)
 
+> Superseded by the full model in [scale.md](scale.md): with a 70% connect rate it is ~1.05 M connected minutes, ~3.5k peak concurrency (provision ~7k), ~₹13.6 per connected call at list prices.
+
 - **Load:** 500,000 calls × ~3 min ≈ 1.5 M call-minutes/day. Over a ~10-hour calling day that is ~2,500 concurrent calls on average; the evening window (17:00–19:00, 40% of retailers) peaks at ~6–8k.
 - **Architecture changes:** telephony trunks / CPaaS (Exotel, Plivo, Twilio) with DLT-compliant numbers; stateless voice workers on Kubernetes autoscaled on queue depth; a regional STT/TTS deployment or self-hosted Indic models for cost; LLM routing (small model for routine turns, larger for exceptions); Postgres/Redis replacing SQLite; event streaming into the DMS/OMS.
 - **Rollout:** pilot 1 distributor (~1k outlets), then a region (~25k), then a state, then national. A/B test against human telecallers on conversion, AOV and cost per order.
