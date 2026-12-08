@@ -8,4 +8,4 @@ All data in `data/` is synthetic and illustrative. No real calls are placed: out
 - Work tracking: GitHub issues. Epics are parent issues with user stories as sub-issues.
 
 ## Status
-Planning complete; build starting with Milestone M1 (text agent end-to-end).
+3-day sprint (Dec 9–11, 2026). Planning complete; Day 1 builds the text agent end-to-end.

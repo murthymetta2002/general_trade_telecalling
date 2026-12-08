@@ -123,14 +123,22 @@ Reference date = inventory snapshot date **2026-11-20**. `Days_Since_Last_Order`
 
 ## 7. Milestones
 
-The timeline assumes about 10 working days. It will be re-planned once the submission date is known.
+**3-day hackathon sprint: Day 1 = Dec 9, Day 3 = Dec 11, 2026.**
 
-| Milestone | Days | Outcome |
-|---|---|---|
-| **M1 Text agent end-to-end** | 1–3 | Data loaded, business engine, order service, LLM + tools; a full order completed in the text CLI. |
-| **M2 Voice agent** | 4–6 | Browser voice call in Hindi/English plus 2 Indic languages, barge-in, language switching, ops console. |
-| **M3 Hardened and evaluated** | 6–8 | All 19 scenarios + 6 surprise scenarios automated and passing; latency measured; multilingual sweep. |
-| **M4 Submission** | 8–10 | Architecture, scale, business logic, impact and roadmap docs; demo video; rehearsed live demo. |
+| Milestone | When | Outcome | Stories |
+|---|---|---|---|
+| **M1 Text agent end-to-end** | Day 1 | Data loaded, sales brain, order service, LLM + tools; a full order completed in the text CLI; scripted simulator running. | #9–#26, #30 |
+| **M2 Voice agent and exceptions** | Day 2 | Sarvam voice in the browser (Hindi/English + 2 Indic languages), barge-in, language switching, exception and clarification flows, dialler and minimal console. | #27–#29, #32–#36, #38, #39 |
+| **M3 Hardened and evaluated** | Day 3 AM | 19 dataset + 6 surprise scenarios automated and passing; surprise presets; metrics. | #31, #40, #42 (#41 stretch) |
+| **M4 Submission** | Day 3 PM | Deliverables B–E, demo video, rehearsed live demo. | #43–#48 |
+
+Not planned for the sprint: #37 real telephony (moved to the Post-hackathon milestone) and #41 full 10-language sweep (stretch; 4 languages are covered in M2).
+
+Sprint rules:
+- **Cut-off at the end of Day 1:** if the text agent can't complete an order, Day 2 morning goes to that, not voice.
+- **Record a backup demo video at the end of Day 2**, before hardening, so there is always something to submit.
+- **Docs are written from the code on Day 3 PM.** Business logic and data findings already exist in this plan, so the docs are editing, not writing from scratch.
+- One branch and PR per story or small group of stories (`Part of #N` / `Closes #N`), merged quickly. No long-lived branches.
 
 Critical path: data → order service → tools → text agent → voice → eval → demo. The eval harness starts in M1 (scripted mode) so every later change is regression-tested.
 
