@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/murthymetta2002/general_trade_telecalling/schemas/order.schema.json",
+  "title": "AI telecall order record",
+  "description": "A confirmed General Trade order captured by the AI telecalling agent, ready for a distributor order management system.",
+  "type": "object",
+  "required": ["order_id", "call_id", "retailer_id", "distributor_id", "created_at", "business_date", "language",
+               "lines", "order_value_inr", "pricing_basis", "confirmation_status", "confirmation_evidence",
+               "read_back_version", "source"],
+  "properties": {
+    "order_id": {"type": "string", "pattern": "^ORD-[0-9]{8}-[0-9]{4,}$"},
+    "call_id": {"type": "string", "minLength": 1},
+    "retailer_id": {"type": "string", "pattern": "^R[0-9]{3,}$"},
+    "retailer_name": {"type": "string"},
+    "distributor_id": {"type": "string", "pattern": "^D[0-9]{3,}$"},
+    "created_at": {"type": "string", "format": "date-time"},
+    "business_date": {"type": "string", "format": "date"},
+    "language": {"type": "string"},
+    "lines": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["sku_id", "product_name", "pack_size", "selling_unit", "quantity_units", "unit_price_inr",
+                     "line_value_inr", "stock_at_capture"],
+        "properties": {
+          "sku_id": {"type": "string", "pattern": "^P[0-9]{3,}$"},
+          "product_name": {"type": "string"},
+          "pack_size": {"type": "string"},
+          "selling_unit": {"type": "string"},
+          "quantity_units": {"type": "integer", "minimum": 1},
+          "unit_price_inr": {"type": "number", "exclusiveMinimum": 0},
+          "line_value_inr": {"type": "number", "exclusiveMinimum": 0},
+          "stock_at_capture": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "order_value_inr": {"type": "number", "exclusiveMinimum": 0},
+    "pricing_basis": {"const": "Distributor_Billing_Price_INR"},
+    "confirmation_status": {"const": "CONFIRMED"},
+    "confirmation_evidence": {"type": "string", "minLength": 1},
+    "read_back_version": {"type": "integer", "minimum": 1},
+    "source": {"const": "ai_telecall"},
+    "flags": {"type": "array", "items": {"type": "string"}},
+    "audit": {"type": "object"}
+  }
+}
