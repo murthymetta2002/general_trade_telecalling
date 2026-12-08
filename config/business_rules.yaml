@@ -1,0 +1,32 @@
+# All tunable business-rule parameters live here (NFR-14). Changing a value needs no code change.
+# Rationale for each rule: docs/business_logic.md (written in #45) and docs/DECISIONS.md.
+
+recommend:
+  top_n: 3                 # items brought up per call (DQ-08: a normal order is a subset of SKUs)
+  due_ratio_due: 1.0       # days since last order / days the last order should last -> "due"
+  due_ratio_soon: 0.75     # -> "due soon"
+  min_due_ratio: 0.5       # below this the item is not recommended
+
+quantity:
+  shelf_low_boost: 1.5     # priority multiplier when the retailer says stock of an item is low
+
+cross_sell:
+  max_per_call: 1
+  trial_qty_units: 2       # suggested quantity when introducing a product never bought
+  tag_skus:
+    "Saffola Gold replenishment": [P006, P007]
+    "Saffola Oats cross-sell": [P009, P010, P011]
+    "Parachute 200 ml to 500 ml trade-up": [P001]
+    "Livon / Set Wet personal care cross-sell": [P012, P013, P014, P015]
+  trade_up:                # from SKU -> to SKU
+    P002: P001
+
+escalation:
+  order_value_multiple: 3.0      # order value > 3x typical -> reconfirm, then flag
+  max_failed_clarifications: 2   # same item
+  quantity_spike_multiple: 5.0   # quantity > 5x last order -> confirm (CS18)
+
+planner:
+  min_due_ratio: 0.8       # retailer-level: days since most recent order / purchase frequency
+  max_attempts: 3          # no-answer retries, each in a different window
+  windows: ["10:00-12:00", "12:00-14:00", "15:00-17:00", "17:00-19:00"]
