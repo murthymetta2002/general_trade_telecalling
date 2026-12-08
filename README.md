@@ -5,6 +5,7 @@ An AI voice agent that calls General Trade retailers, recommends what to restock
 All data in `data/` is synthetic and illustrative. No real calls are placed: outbound calling is simulated in the browser.
 
 - Plan and architecture: [docs/PLAN.md](docs/PLAN.md)
+- Decision log (choices, reasoning, trade-offs, rejected alternatives): [docs/DECISIONS.md](docs/DECISIONS.md)
 - Work tracking: GitHub issues. Epics are parent issues with user stories as sub-issues.
 
 ## Status

@@ -1,0 +1,173 @@
+# Decision Log
+
+Every significant decision in this project goes here: what we chose, why, what it costs us, and what we rejected. Newest decisions are added at the bottom. A decision is never deleted; if it changes, mark it **Superseded by D-xx** and add a new entry.
+
+**Status values:** Accepted · Superseded · Proposed (not yet confirmed)
+
+## Constraints (the fixed boundaries every decision works within)
+
+| # | Constraint | Source |
+|---|---|---|
+| C1 | **3-day sprint** (Dec 9–11, 2026), one developer | User |
+| C2 | Real outbound calling must be **simulated** or consent-based; contact details are synthetic | Brief, Part F |
+| C3 | Never accept or recommend a quantity above `Available_Stock_Units`, checked at the retailer's **mapped** distributor | Brief Part C / README |
+| C4 | Order value uses `Distributor_Billing_Price_INR`; MRP is reference only | Brief Part C / README |
+| C5 | Explicit retailer confirmation before an order is created | Brief §3 / README |
+| C6 | 10 languages in the data, including Assamese and Odia | Dataset |
+| C7 | Scoring: working prototype 25%, conversation 20%, business logic 20%, architecture 15%, exceptions 10%, commercial 10%. "A visually impressive interface should not compensate for a non-functional agent." | Brief §7 |
+| C8 | 3 surprise scenarios are tested live, without preparation | Brief Part E |
+| C9 | Available keys: **Sarvam** (STT/TTS) and **Google AI Studio free tier** (LLM). No paid LLM budget assumed | User |
+| C10 | Development machine: Windows 11, Python 3.13 | Environment |
+
+---
+
+## D-01 · Track work as GitHub epics, sub-issue stories and a Projects board
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** 8 epics as parent issues, 40 user stories as sub-issues with acceptance criteria, linked dataset scenarios (CSxx), native "blocked by" links, milestones by sprint day, and a Projects board with Priority, Size and Sprint day fields.
+- **Why:** It gives a clear order of work under time pressure and shows evaluators how the work was run. Linking each story to CSxx scenarios makes "done" testable.
+- **Trade-offs:** Setting it up and keeping it current costs time in a 3-day sprint. Some stories will be closed in groups rather than one PR each.
+- **Rejected:** A plain to-do list in the README (no dependencies, no visible progress). Jira or Linear (another tool, and evaluators may not have access).
+
+## D-02 · "The LLM talks, code decides": business rules live in tools, not prompts
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** The LLM only understands the retailer and writes replies. It changes state only by calling tools. Stock caps, pricing, read-back plus explicit yes, do-not-call, no discounts and identity gating are enforced in Python.
+- **Why:** Prompts are probabilistic, and a single slip (an order above stock, a promised discount) fails a scenario. Code guards hold every time, are unit-testable, and make the business logic explainable (C3, C4, C5, C7).
+- **Trade-offs:** More code and tool schemas to build. The agent is slightly less flexible because it cannot improvise outside its tools. Tool calls add some latency.
+- **Rejected:** A single big prompt with all rules and data pasted in (simplest, but unreliable and hard to defend in a demo). A fully scripted decision-tree IVR (reliable, but the brief explicitly asks for something better than an IVR).
+
+## D-03 · Build text mode first, then add voice on the same orchestrator
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Day 1 delivers a working text CLI agent. Voice (Day 2) wraps the same orchestrator, tools and services.
+- **Why:** Text is fast to debug and easy to test automatically. It also gives a fallback if voice APIs fail during the live demo. The working prototype is the largest weight (25%).
+- **Trade-offs:** Voice-specific problems (latency, misheard numbers) surface only on Day 2, leaving less time to fix them.
+- **Rejected:** Voice-first using a hosted voice-agent platform (Vapi, Retell, Bolna). It would be faster to a first demo, but business logic would sit in a vendor's config, Indic language control would be weaker, and it would be harder to test.
+
+## D-04 · Voice framework: Pipecat with browser WebRTC, calls simulated
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Pipecat (open-source Python) with its small WebRTC browser transport, Silero VAD and barge-in. The "outbound call" is simulated in the browser.
+- **Why:** Satisfies C2 without telephony setup. It is in Python like the rest of the stack, so there's no second language. It has built-in streaming, interruption handling and service integrations, including Sarvam.
+- **Trade-offs:** Not a real phone line, so it can't show PSTN quality or call-connect behaviour. We depend on the framework's maturity.
+- **Rejected:** LiveKit Agents (good, but needs a LiveKit server or cloud; kept as fallback). Twilio or Exotel telephony from day one (consent, number setup and cost; moved to stretch, #37). Hand-rolled WebSocket audio (too much plumbing for 3 days).
+
+## D-05 · Speech-to-text and text-to-speech: Sarvam (Saarika STT, Bulbul TTS)
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Sarvam for both directions, with voice and language set per retailer and switched mid-call.
+- **Why:** Built for Indian languages and code-mixed Hinglish speech, which a kirana retailer uses (C6). The user already has a key (C9).
+- **Trade-offs:** A single vendor for audio. Assamese coverage is unverified and may need a fallback. Latency depends on Sarvam's servers.
+- **Rejected:** Whisper or Deepgram (weaker on Indic code-mix; Whisper self-hosted is slow on a laptop). Google Cloud STT/TTS (wide coverage, kept as fallback for Assamese, but needs billing setup).
+
+## D-06 · LLM: Google Gemini via the AI Studio free-tier key, behind a provider interface
+**Status:** Accepted · 2026-12-08 · *Supersedes the initial plan of Claude Sonnet 5.5*
+
+- **Decision:** Gemini through the `google-genai` SDK, using function calling and streaming. A Flash-class model, chosen on Day 1 by testing tool-calling reliability and latency. All model calls go through one provider interface.
+- **Why:** The key is available now at no cost (C9). Flash-class models have low latency, which matters for voice. The interface keeps us free to switch.
+- **Trade-offs:** Free-tier rate limits (per minute and per day) constrain the automated test suite, so we throttle, retry and run fewer repeats. Free-tier data may be used by Google, which is acceptable only because all data is synthetic. Tool-calling quality must be checked on Day 1.
+- **Rejected:** Claude Sonnet 5.5 (the original choice; no key available). Sarvam's chat model (one vendor, but its tool-calling reliability is unknown; kept as fallback). A local open model (too slow on a laptop for voice).
+
+## D-07 · Backend: Python + FastAPI + SQLite loaded from the workbook
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** A one-command loader turns `Marico_Synthetic_Data.xlsx` into SQLite. FastAPI serves the order API (`POST/GET /orders`), events and the console.
+- **Why:** One language end to end. SQLite needs no setup and enforces keys. FastAPI gives a free OpenAPI page, which shows the order-system integration (deliverable B).
+- **Trade-offs:** SQLite isn't for concurrent production load. The scale plan names Postgres/Redis instead.
+- **Rejected:** Reading Excel directly with pandas on every request (no integrity checks, slow). Postgres now (setup cost with no benefit for the demo).
+
+## D-08 · Minimal ops console, not a polished front end
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** A single page served by FastAPI (vanilla JS or HTMX) showing the call queue, live transcript, cart, orders and events.
+- **Why:** C7 says UI does not compensate for function. Evaluators need to see the logic (cart updating, order JSON) rather than visuals.
+- **Trade-offs:** Looks plain next to competitors who invest in UI.
+- **Rejected:** React/Vite single-page app (build tooling and a second stack in a 3-day sprint).
+
+## D-09 · Orders held in a versioned cart state machine
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Cart with add, update, replace and remove. Every change bumps a version. Status moves DRAFT → READ_BACK(version) → CONFIRMED/CANCELLED. Any edit after a read-back returns to DRAFT and needs a new read-back.
+- **Why:** Directly passes "quantity changed midway" (CS04 and a surprise scenario) and "summary correction" (CS17). Confirmation can be proven: the read-back version and the retailer's "yes" are stored.
+- **Trade-offs:** More states to test. The agent must remember to call read-back before confirm; the tools enforce this.
+- **Rejected:** Letting the LLM keep the order in conversation memory and output JSON at the end (it drifts after changes and can't be audited).
+
+## D-10 · Ask, don't guess, on ambiguity
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Boxes or cartons (no conversion exists in the data), vague amounts ("a few more"), ambiguous products ("small bottle") and low-confidence speech recognition all trigger one short clarifying question. After 2 failed clarifications, the item is escalated or skipped.
+- **Why:** The dataset's pass criteria demand it (CS07, CS11, CS12, CS18), and a wrong order costs more than an extra question.
+- **Trade-offs:** Slightly longer calls. Over-asking could annoy the retailer, so it's limited to genuinely ambiguous cases.
+- **Rejected:** Assuming a box size such as 12 or 24 pieces (the data doesn't support it and the scenario fails). Picking the most-bought pack size automatically.
+
+## D-11 · Verify identity before revealing any purchase history
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** The pre-call brief has two views. The public view has only the name and is used before identity is confirmed; the full view comes after `verify_identity` succeeds.
+- **Why:** CS15 (wrong person answers) fails if history is disclosed. It's also basic privacy for a production system.
+- **Trade-offs:** One extra turn at the start of each call.
+- **Rejected:** Putting the full brief in the prompt from the start (one slip by the model leaks data).
+
+## D-12 · Business logic is rule-based and explainable, not ML
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Formulas for when to call (due ratio × value × stock availability), what to recommend (replenishment need, in stock only), how much (monthly rate × purchase cycle, capped by stock), when to cross-sell (once, after the core order, not after a complaint or refusal) and when to escalate (a rule table).
+- **Why:** Deliverable C asks us to *explain* these decisions. The data is a snapshot (one summary row per retailer × SKU), not a time series to train on. Rules are testable and tunable.
+- **Trade-offs:** Less adaptive than learned models; weights are hand-picked.
+- **Rejected:** Training a recommender or propensity model (not enough data; can't be explained in time). Letting the LLM decide what to recommend freely (not explainable, can suggest out-of-stock items).
+
+## D-13 · Reference date = 2026-11-20 (inventory snapshot date)
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** All "days since" and due calculations use 2026-11-20, not today's date.
+- **Why:** `Days_Since_Last_Order` matches 2026-11-20 exactly for all 1,000 rows, and inventory is dated that day. Using today's date would make every retailer overdue.
+- **Trade-offs:** The demo is set on a fixed "business date". This is stated in the docs.
+- **Rejected:** Using the system date.
+
+## D-14 · Treat data inconsistencies explicitly; don't demo with R001
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Publish a data-quality report (#10) with a handling decision for each finding. The demo uses a callable Hindi retailer instead of R001 Sharma Traders.
+- **Why:** R001, the brief's own example, is Do-Not-Call and doesn't match the sample dialogue (never bought Parachute 500 ml; buys Saffola Gold 5 L, not 1 L). Part G explicitly tests working with imperfect data, so pointing this out is a strength.
+- **Trade-offs:** The demo won't mirror the brief's script word for word.
+- **Rejected:** Ignoring the DNC flag to match the script (breaks the rule). Editing the data to fit the script.
+
+## D-15 · Evaluation judged from final state, with scripted and LLM-played retailers
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Each scenario passes or fails on the final order JSON and the events log (e.g. "final quantity = 15", "no line above stock"), not on transcript wording. Scripted retailers keep tests deterministic; LLM-played personas test natural variation.
+- **Why:** Final state is objective and matches the dataset's pass criteria. Transcript-based judging is flaky.
+- **Trade-offs:** Doesn't measure tone or naturalness, which is checked by reviewing a few golden transcripts by hand.
+- **Rejected:** Manual testing only (can't repeat it in 3 days). An LLM judge as the main pass signal (costly under free-tier limits, and non-deterministic).
+
+## D-16 · Scope cuts for the 3-day sprint
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** Real telephony (#37) moved to Post-hackathon. The full 10-language sweep (#41) became a stretch goal; 4 languages are covered by voice. Deliverable docs are written on Day 3 PM from the existing plan. A backup demo video is recorded at the end of Day 2. Checkpoint: if the text agent isn't working by the end of Day 1, Day 2 morning goes to fixing it.
+- **Why:** C1 and C7: a working core agent beats breadth.
+- **Trade-offs:** Weaker claims on telephony and full language coverage; these are covered in the roadmap instead.
+- **Rejected:** Keeping the original 10-day scope.
+
+## D-17 · Private repo; commit the synthetic workbook, not the brief
+**Status:** Accepted · 2026-12-08
+
+- **Decision:** `general_trade_telecalling` is private. The synthetic `.xlsx` is in `data/`. The brief PDF/DOCX is not committed. Keys go in `.env`, which git ignores.
+- **Why:** The code needs the data. The brief is the company's document. Keys must never be committed.
+- **Trade-offs:** Evaluators need access granted, or the repo made public at submission time.
+- **Rejected:** A public repo from day one.
+
+---
+
+## How to add a decision
+Copy this template, use the next number, and add the line to the summary in README if it's significant.
+
+```
+## D-xx · <short title>
+**Status:** Proposed | Accepted | Superseded by D-yy · <YYYY-MM-DD>
+
+- **Decision:**
+- **Why:** (cite constraints C# or scenarios CS## where relevant)
+- **Trade-offs:**
+- **Rejected:**
+```
