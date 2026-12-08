@@ -86,4 +86,22 @@ def test_api_transcript(call, monkeypatch):
 def test_recordings_dir_is_gitignored():
     from pathlib import Path
     gi = (Path(transcripts.__file__).resolve().parents[1] / ".gitignore").read_text(encoding="utf-8").split()
-    assert "recordings/" in gi and "logs/" in gi
+    assert "/recordings/" in gi and "/logs/" in gi
+    # anchored to the repo root: an unanchored "orders/" once hid the gtt/orders/ package from git
+    assert "orders/" not in gi and "/orders/" in gi
+
+
+def test_every_source_file_is_tracked_by_git():
+    """Guards against .gitignore hiding source code (it hid gtt/orders/record.py until CI caught it)."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("git"):
+        pytest.skip("git not available")
+    root = Path(transcripts.__file__).resolve().parents[1]
+    r = subprocess.run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "gtt", "scripts", "tests",
+                        "schemas", "config"], cwd=root, capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip("not a git checkout")
+    hidden = [f for f in r.stdout.splitlines() if "__pycache__" not in f and not f.endswith(".pyc")]
+    assert not hidden, f"source files ignored by .gitignore: {hidden}"
