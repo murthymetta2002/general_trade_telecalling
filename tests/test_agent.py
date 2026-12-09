@@ -271,3 +271,47 @@ def test_llm_failure_after_order_placed_keeps_order_outcome(dbcopy, tmp_path):
     assert s.order is not None and s.outcome == "ORDER_PLACED" and s.ended
     assert not s.store.list_events(type="TECH_FAILURE") and not s.store.list_events(type="CALLBACK")
     assert "call back" not in reply.lower() and "dobara" not in reply.lower()
+
+
+def test_check_stock_reports_the_mapped_distributors_stock(dbcopy, tmp_path):  # #25: every tool has a unit test
+    s = guarded(dbcopy, tmp_path)
+    r = run_tool(s, "check_stock", {"product": "Saffola Gold 5 litre"})
+    p = r["products"][0]
+    assert r["ok"] and p["sku_id"] == "P007" and p["available_units"] == 7 and p["stock_status"] != "OUT_OF_STOCK"
+    r = run_tool(s, "check_stock", {"product": "Livon serum 100 ml"})
+    assert r["products"][0]["available_units"] == 0               # out of stock at D001 (CS03 data)
+    assert run_tool(s, "check_stock", {"product": "Colgate"})["error"] == "PRODUCT_NOT_FOUND"
+    s2 = guarded(dbcopy, tmp_path, verified=False)               # stock is public; purchase history is not (CS15)
+    r = run_tool(s2, "check_stock", {"product": "Parachute 500 ml"})
+    assert r["ok"] and "bought_before" not in r["products"][0]
+
+
+def test_cancel_order_discards_the_cart_and_never_creates_an_order(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    r = run_tool(s, "cancel_order", {"reason": "retailer changed their mind"})
+    assert r["ok"] and s.cart.status == "CANCELLED" and s.order is None
+    assert run_tool(s, "add_item", {"product": "Nihar 200 ml", "quantity": "2"})["error"] == "ORDER_CLOSED"
+    assert run_tool(s, "read_back_order", {})["error"] == "ORDER_CLOSED"
+    assert not s.orders.list(s.retailer_id)                       # nothing reaches the OMS
+
+
+def test_cancel_after_confirmation_is_refused(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    run_tool(s, "read_back_order", {})
+    s.retailer_turn += 1
+    s.last_user_text = "haan theek hai"
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["ok"]
+    r = run_tool(s, "cancel_order", {"reason": "too late"})
+    assert r["error"] == "ORDER_CLOSED" and s.order is not None   # a placed order is never silently dropped
+
+
+def test_every_tool_is_exercised_by_a_test():
+    """#25 acceptance: each tool has a unit test. Fails when a new tool is added without one."""
+    import re
+    from pathlib import Path
+    from gtt.agent.tools import TOOLS
+    src = " ".join(p.read_text(encoding="utf-8") for p in Path(__file__).parent.glob("test_*.py"))
+    missing = [n for n in TOOLS if not re.search(rf"[\"']{n}[\"']", src)]
+    assert not missing, missing
