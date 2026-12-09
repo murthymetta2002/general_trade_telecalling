@@ -107,3 +107,39 @@ def test_console_js_parses():
     r = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=js,
                        capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
+
+
+def test_cart_and_events_reach_the_page_within_a_second(db_path, tmp_path, monkeypatch):
+    """#39 acceptance: the WebSocket pushes add, update and remove, and new events, in under 1 s each."""
+    import time
+    p = tmp_path / "ws.db"
+    shutil.copy(db_path, p)
+    monkeypatch.setattr(config, "DB_PATH", p)
+    script = [say("Namaste!"), T("verify_identity", is_retailer=True), say("Ji."),
+              T("add_item", product="Parachute 500 ml", quantity="8"), say("8 likh liya."),
+              T("update_item", sku_id="P001", quantity=10), say("10 kar diya."),
+              T("remove_item", sku_id="P001"), say("Hata diya."),
+              T("log_market_insight", insight="Competitor scheme in the area"), say("Noted.")]
+    monkeypatch.setattr(console, "manager", console.CallManager(provider_factory=lambda: ScriptedProvider(list(script)),
+                                                                log_dir=tmp_path / "logs", export_dir=tmp_path / "o"))
+    client = TestClient(api.app)
+    cid = client.post("/calls", json={"contact_id": "TEST-0003", "at": "15:30"}).json()["call"]["call_id"]
+    cart = lambda snap: [(l["sku_id"], l["qty"]) for l in snap["call"]["cart"]["lines"]]
+
+    with client.websocket_connect(f"/ws?call_id={cid}") as ws:
+        ws.receive_json()
+        client.post(f"/calls/{cid}/say", json={"text": "Haan main hi hoon"})
+
+        def pushed(text, ok):
+            client.post(f"/calls/{cid}/say", json={"text": text})
+            t0 = time.perf_counter()
+            while True:
+                snap = ws.receive_json()
+                if ok(snap):
+                    return time.perf_counter() - t0
+
+        assert pushed("Parachute 500 ml ke 8", lambda s: cart(s) == [("P001", 8)]) < 1.0
+        assert pushed("10 kar do", lambda s: cart(s) == [("P001", 10)]) < 1.0
+        assert pushed("Hata do", lambda s: cart(s) == []) < 1.0
+        assert pushed("Dusri company scheme de rahi hai",
+                      lambda s: any(e["type"] == "MARKET_INSIGHT" for e in s["events"])) < 1.0
