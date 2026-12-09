@@ -141,3 +141,29 @@ def test_item_clauses_drop_filler_and_old_orders():
 
 def test_table_is_large_enough():
     assert len(CASES) >= 55
+
+
+# Per language: (yes, no, busy, ask for a person, that's all)
+PER_LANGUAGE = {
+    "Hindi": ("Haan ji", "Nahi", "Abhi busy hoon, baad mein call karo", "Kisi insaan se baat karwao", "Bas itna hi"),
+    "English": ("Yes", "No", "I'm busy, call me later", "I want to talk to a representative", "That's all"),
+    "Tamil": ("Aam", "Illai", "Aprom call pannunga", "Aal kitta pesanum", "Podhum"),
+    "Telugu": ("Avunu", "Ledu", "Tarvata call cheyyandi", "Manishi tho matladali", "Chalu"),
+    "Kannada": ("Houdu", "Illa", "Amele call maadi", "Manushyara jothe maathaadabeku", "Saaku"),
+    "Malayalam": ("Athe", "Illa", "Pinne vilikku", "Aalodu samsarikkanam", "Mathi"),
+    "Marathi": ("Ho", "Nako", "Nantar call kara", "Maansashi bolaycha aahe", "Bas itkach"),
+    "Gujarati": ("Ha", "Na", "Pachhi call karo", "Maanas sathe vaat karvi chhe", "Bas"),
+    "Bengali": ("Hyan", "Na", "Pore phone korun", "Manusher sathe kotha bolbo", "Ar kichu na"),
+    "Odia": ("Han", "Na", "Pare call karantu", "Manisha sahita kotha heba", "Ebe etiki"),
+    "Assamese": ("Hoy", "Nalage", "Pasot call koribo", "Manuhor logot kotha pato", "Bas"),
+}
+
+
+@pytest.mark.parametrize("lang", list(PER_LANGUAGE))
+def test_core_intents_in_every_language(lang):
+    yes, no, busy, human, done = PER_LANGUAGE[lang]
+    assert analyse(yes, lang, TODAY).yes, yes
+    assert analyse(no, lang, TODAY).no, no
+    assert "BUSY" in analyse(busy, lang, TODAY).intents, busy
+    assert "HUMAN" in analyse(human, lang, TODAY).intents, human
+    assert "DONE" in analyse(done, lang, TODAY).intents, done

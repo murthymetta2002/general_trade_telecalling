@@ -64,7 +64,11 @@ DNC = ["do not call", "don't call", "dont call", "stop calling", "never call", "
        "list se hata", "number hata", "remove my number"]
 HUMAN = ["insaan se", "insan se", "human", "real person", "representative", "sales rep", "salesman", "kisi se baat",
          "manager se", "aadmi se", "person se", "executive", "officer se", "baat karwa", "baat karwao",
-         "baat karwaiye", "इंसान", "प्रतिनिधि", "asli aadmi"]
+         "baat karwaiye", "इंसान", "प्रतिनिधि", "asli aadmi",
+         # "a person" in the other dataset languages (romanised)
+         "aal kitta", "manushan kitta", "manishi tho", "manushyaranna", "manushyara jothe", "aalodu", "manushyanodu",
+         "maansashi", "manasashi", "maanas sathe", "manas sathe", "manusher sathe", "manush er sathe",
+         "manisha sahita", "manisha sathire", "manuhor logot", "manuh logot"]
 NOT_INTERESTED = ["kuch nahi chahiye", "nahi chahiye", "nahi chaiye", "order nahi", "nahi karna", "nahi lena",
                   "not interested", "don't want", "dont want", "no need", "abhi nahi", "zarurat nahi",
                   "jarurat nahi", "need nahi", "mann nahi", "not now", "no order", "नहीं चाहिए", "vendam", "vaddu",
