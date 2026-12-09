@@ -102,3 +102,13 @@ def test_ambiguous_candidates_list_history_first(repo):
 def test_boxes_never_produce_order_quantity(repo):
     for t in ["10 boxes Parachute 500 ml", "Parachute 500 ml 2 box", "ek carton Saffola honey"]:
         assert interpret(t, repo, "R003")[0].status == "UNIT_NEEDS_CLARIFICATION"
+
+
+def test_unknown_product_does_not_inherit_earlier_product(repo):
+    line = interpret("Colgate 2", repo, "R003", context="Parachute 500 ml 12")[0]
+    assert line.status == "PRODUCT_NOT_FOUND" and line.sku_id is None
+
+
+@pytest.mark.parametrize("text", ["20", "200 ml ke 10", "do aur"])
+def test_bare_quantity_still_inherits_context(repo, text):
+    assert interpret(text, repo, "R003", context="Parachute")[0].status != "PRODUCT_NOT_FOUND"

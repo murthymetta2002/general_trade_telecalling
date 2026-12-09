@@ -264,6 +264,14 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Trade-offs:** Text-mode duration is a model of speech, not a measurement; it will be replaced by audio seconds once voice runs. The report shows *pending* until live runs exist, never placeholder numbers.
 - **Rejected:** Hand-filled metrics tables (drift, and invites optimism). Copying each eval DB into a shared one (more moving parts than logging two extra fields).
 
+## D-29 · Review fixes: a yes only counts after the read-back is heard, and failures never lose or flip an order
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** (1) `confirm_order` needs a retailer turn *after* the one in which `read_back_order` ran (`s.read_back_turn`), and the quoted words must contain an affirmative token and no negation; matching keeps Indic combining marks so "नहीं" is seen. (2) A failed `orders.place` reopens the cart to READ_BACK and returns a retryable `ORDER_SAVE_FAILED`. (3) `_degrade` leaves a placed order as ORDER_PLACED (no TECH_FAILURE, no callback). (4) `bought_before` is only returned once identity is verified. (5) Product context is inherited only by segments that name no product ("20", "200 ml ke 10"); "Colgate 2" is PRODUCT_NOT_FOUND. (6) A connected dial closes the retailer's open callbacks; a DNC event cancels them. (7) A callback time no window covers gets an exact window of +/- `callback_tolerance_min` (30) so the dialler honours it. (8) Console snapshots copy live lists and retry; the WebSocket logs snapshot failures instead of exiting. (9) `--report` labels runs without raising for relative or outside paths.
+- **Why:** Found in the PR #54 review. (1) keeps C5/CS17 true even if the model calls read_back and confirm in one turn; (2)-(3) stop silent order loss and a false failure for a retailer who already ordered.
+- **Trade-offs:** The affirmative list is a closed word list across languages; an unlisted "yes" gets one extra ask, which is safer than a wrong order. Same-turn read-back plus confirm is now refused even when the retailer really did say yes before.
+- **Rejected:** Persisting before confirming (needs a second state in the order store). Locking the call for console snapshots (would stall the live view for a whole LLM turn).
+
 ---
 
 ## How to add a decision

@@ -175,13 +175,28 @@ def _do_is_verb(words: list[str], i: int) -> bool:
         or i == len(words) - 1 and prev not in NUMBER_WORDS
 
 
+FILLER_WORDS = {"ke", "ka", "ki", "ko", "wala", "wali", "wale", "bhi", "aur", "and", "bhej", "kar", "karo", "dena",
+                "de", "dijiye", "chahiye", "chaiye", "chahie", "please", "same", "as", "last", "time", "also", "add",
+                "more", "order", "ji", "haan", "hai", "hain", "bas", "the", "of", "for", "wo", "woh", "wahi", "ye",
+                "yeh", "isme", "usme", "rakh", "daal", "dal", "bhai", "sir", "bhejo", "mein", "me", "se", "to",
+                "तो", "का", "के", "की", "भी", "और", "चाहिए", "दीजिए", "वाला", "वाली"}
+
+
+def _names_a_product(t: str) -> bool:
+    """True when the segment has words that look like a (possibly unknown) product name, e.g. "colgate 2".
+    A bare quantity or size ("20", "200 ml ke 10", "do aur") names none, so it may inherit earlier context."""
+    rest = _find_sizes(t)[1]
+    known = set(NUMBER_WORDS) | UNIT_WORDS | DOZEN | HALF | ONE_AND_HALF | set(SIZE_DESCRIPTORS) | FILLER_WORDS
+    return any(w not in known and not w.isdigit() and len(w) > 1 for w in re.findall(r"\w+", rest))
+
+
 def match_products(t: str, products: list[Product], context: str = "") -> tuple[list[Product], str | None]:
     brand = next((b for b, al in BRAND_ALIASES.items() if any(a in t for a in al)), None)
     keywords = [k for k in sorted(PRODUCT_KEYWORDS, key=len, reverse=True) if k in t]
     names: set[str] | None = None
     for k in keywords:
         names = set(PRODUCT_KEYWORDS[k]) if names is None else names & set(PRODUCT_KEYWORDS[k]) or names
-    if brand is None and names is None and context:  # inherit product from earlier in the sentence/call
+    if brand is None and names is None and context and not _names_a_product(t):  # inherit product from earlier in the sentence/call
         ctx = _norm(context)
         while True:  # drop the earlier segment's pack size so this segment's own size wins
             s, ctx2 = _find_sizes(ctx)

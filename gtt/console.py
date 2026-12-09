@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import threading
 from datetime import date as Date
 from pathlib import Path
@@ -46,6 +47,7 @@ PAGE = Path(__file__).parent / "static" / "console.html"
 PUSH_INTERVAL_S = 0.25
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 class LiveCall:
@@ -61,13 +63,25 @@ class LiveCall:
                 "cart_status": s.cart.status, "cart_version": s.cart.version}
 
     def state(self) -> dict:
+        """Snapshot for the UI. The agent thread mutates the session while it holds `lock` for a whole LLM turn,
+        so this does not wait for it: it copies the live lists and retries if a mutation lands mid-read."""
+        for attempt in range(5):
+            try:
+                return self._state()
+            except RuntimeError:   # "dictionary/list changed size during iteration"
+                if attempt == 4:
+                    raise
+        raise AssertionError("unreachable")
+
+    def _state(self) -> dict:
         s = self.session
+        transcript = list(s.transcript)
         view = "full" if s.identity_verified else "public"
         turns = [{"role": e["role"], "text": e["text"], **({"asr_confidence": e["asr_confidence"]}
                                                            if "asr_confidence" in e else {})}
-                 for e in s.transcript if e["kind"] == "turn"]
+                 for e in transcript if e["kind"] == "turn"]
         tools = [{"name": e["name"], "ok": bool(e["result"].get("ok")), "error": e["result"].get("error")}
-                 for e in s.transcript if e["kind"] == "tool"]
+                 for e in transcript if e["kind"] == "tool"]
         return {**self.summary(), "identity_verified": s.identity_verified, "dial": self.dial.model_dump(),
                 "brief": build_brief(s.repo, s.retailer_id, view, s.store).model_dump(exclude_none=True),
                 "cart": _cart_view(s), "transcript": turns, "tools": tools[-30:],
@@ -199,12 +213,17 @@ async def ws(websocket: WebSocket, call_id: str | None = None):
     last = None
     try:
         while True:
-            snap = await asyncio.to_thread(snapshot, call_id)
+            try:
+                snap = await asyncio.to_thread(snapshot, call_id)
+            except Exception:  # noqa: BLE001 - a bad snapshot must not silently stop the live feed
+                log.exception("console snapshot failed; retrying")
+                await asyncio.sleep(PUSH_INTERVAL_S)
+                continue
             body = json.dumps(snap, ensure_ascii=False, default=str)
             digest = hashlib.md5(body.encode()).hexdigest()
             if digest != last:
                 await websocket.send_text(body)
                 last = digest
             await asyncio.sleep(PUSH_INTERVAL_S)
-    except (WebSocketDisconnect, RuntimeError):
+    except (WebSocketDisconnect, RuntimeError):   # the client went away (send on a closed socket)
         return

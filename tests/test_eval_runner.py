@@ -97,3 +97,11 @@ def test_ob5_delivery_objection_scripted(db_path):
     ])
     fs = run_scenario(SCENARIOS["OB5"], agent, db_path)
     assert fs.passed, fs.failures
+
+
+def test_report_label_never_raises_for_relative_or_outside_paths(tmp_path):
+    from pathlib import Path
+    from gtt.eval.run import _label
+    assert _label(None) == "run"
+    assert _label(Path("runs/mine")) == str(Path("runs/mine"))          # relative to the cwd (inside the repo)
+    assert _label(tmp_path) == str(tmp_path)                            # outside the repo

@@ -34,4 +34,5 @@ asr:
 planner:
   min_due_ratio: 0.8       # retailer-level: days since most recent order / purchase frequency
   max_attempts: 3          # no-answer retries, each in a different window
+  callback_tolerance_min: 30   # a callback at a time no window covers is dialled within +/- this many minutes
   windows: ["10:00-12:00", "12:00-14:00", "15:00-17:00", "17:00-19:00"]

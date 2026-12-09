@@ -85,6 +85,8 @@ class Store:
                 self.conn.execute(
                     "INSERT INTO retailer_runtime_flags VALUES (?,1,?) ON CONFLICT(retailer_id) "
                     "DO UPDATE SET do_not_call=1, updated_at=excluded.updated_at", (event.retailer_id, now_iso()))
+                self.conn.execute("UPDATE events SET status='CANCELLED' WHERE retailer_id=? AND type='CALLBACK' "
+                                  "AND status='OPEN'", (event.retailer_id,))  # never call a DNC retailer back
         return event
 
     def list_events(self, type: str | None = None, retailer_id: str | None = None,
@@ -100,6 +102,13 @@ class Store:
     def set_status(self, event_id: str, status: str) -> None:
         with self.conn:
             self.conn.execute("UPDATE events SET status=? WHERE event_id=?", (status, event_id))
+
+    def close_callbacks(self, retailer_id: str, up_to_date: str) -> int:
+        """Mark the retailer's open callbacks due on or before `up_to_date` as DONE (the call connected)."""
+        due = [c.event_id for c in self.pending_callbacks() if c.retailer_id == retailer_id and c.date <= up_to_date]
+        for event_id in due:
+            self.set_status(event_id, "DONE")
+        return len(due)
 
     # ---------- derived views used by the planner / dialler
     def runtime_dnc(self) -> set[str]:

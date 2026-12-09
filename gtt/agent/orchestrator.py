@@ -22,6 +22,10 @@ from gtt.store import Event
 MAX_TOOL_ROUNDS = 8
 OPENING_CUE = "(The retailer has picked up the phone and said hello. Start the call.)"
 
+GOODBYE_AFTER_ORDER = {
+    "Hindi": "Aapka order ho gaya hai. Dhanyavaad, namaste!",
+    "English": "Your order is placed. Thank you, goodbye!",
+}
 APOLOGY = {
     "Hindi": "Maaf kijiye, abhi technical dikkat aa rahi hai. Hum aapko thodi der mein dobara call karenge. Dhanyavaad.",
     "English": "Sorry, we are having a technical problem. We will call you back shortly. Thank you.",
@@ -97,14 +101,20 @@ class Agent:
 
     def _degrade(self, error: str) -> str:
         self.s.log("llm_failure", error=error)
-        self.s.store.add_event(Event(call_id=self.s.call_id, retailer_id=self.s.retailer_id, type="TECH_FAILURE",
-                                     priority="MEDIUM", summary=f"LLM unavailable: {error[:200]}"))
-        self.s.store.add_event(Event(call_id=self.s.call_id, retailer_id=self.s.retailer_id, type="CALLBACK",
-                                     priority="MEDIUM", summary="Technical failure during call",
-                                     payload={"reason": "TECH_FAILURE", "date": config.REFERENCE_DATE.isoformat(),
-                                              "time": None}))
-        self.s.outcome = "TECH_FAILURE"
-        end_call(self.s, "TECH_FAILURE")
+        if self.s.order is None and self.s.cart.status != "CONFIRMED":
+            self.s.store.add_event(Event(call_id=self.s.call_id, retailer_id=self.s.retailer_id, type="TECH_FAILURE",
+                                         priority="MEDIUM", summary=f"LLM unavailable: {error[:200]}"))
+            self.s.store.add_event(Event(call_id=self.s.call_id, retailer_id=self.s.retailer_id, type="CALLBACK",
+                                         priority="MEDIUM", summary="Technical failure during call",
+                                         payload={"reason": "TECH_FAILURE", "date": config.REFERENCE_DATE.isoformat(),
+                                                  "time": None}))
+            self.s.outcome = "TECH_FAILURE"
+            end_call(self.s, "TECH_FAILURE")
+        else:   # the order is already placed: keep ORDER_PLACED, book no failure or callback, say goodbye
+            end_call(self.s, "ORDER_PLACED")
+            text = GOODBYE_AFTER_ORDER.get(self.s.language, GOODBYE_AFTER_ORDER["English"])
+            self.s.say("agent", text)
+            return text
         text = APOLOGY.get(self.s.language, APOLOGY["English"])
         self.s.say("agent", text)
         return text

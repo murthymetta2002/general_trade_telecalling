@@ -109,6 +109,8 @@ class Dialler:
         res = self._check(contact_id, at, date, override_reason)
         if res.status != "REFUSED" and simulate == "no_answer":
             res = self._no_answer(res, date, at)
+        elif res.status == "CONNECTED":  # the retailer picked up: their requested callback has been honoured
+            self.store.close_callbacks(res.retailer_id, date.isoformat())
         self._log(res, date, at)
         return res
 

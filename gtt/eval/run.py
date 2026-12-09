@@ -179,8 +179,18 @@ def main() -> None:
         (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"results and call logs in {out}")
     if a.report:
-        write_eval_report(results, log_dir, provider, label=str(out.relative_to(config.ROOT) if out else "run"),
+        write_eval_report(results, log_dir, provider, label=_label(out),
                           db_path=a.db)
+
+
+def _label(out: Path | None) -> str:
+    """Report label for an output dir: repo-relative when inside the repo, else as given (never raises)."""
+    if not out:
+        return "run"
+    try:
+        return str(out.resolve().relative_to(config.ROOT.resolve()))
+    except ValueError:
+        return str(out)
 
 
 def results_table(results: list[dict], provider_label: str) -> str:

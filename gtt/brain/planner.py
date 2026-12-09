@@ -49,6 +49,13 @@ def _window_for_time(t: str, windows: list[str]) -> str | None:
     return None
 
 
+def _callback_window(t: str, tolerance_min: int) -> str:
+    """The exact callback time +/- tolerance, for times none of the configured windows cover (14:30, 20:00)."""
+    m = int(t[:2]) * 60 + int(t[3:5])
+    lo, hi = max(0, m - tolerance_min), min(24 * 60, m + tolerance_min)
+    return f"{lo // 60:02d}:{lo % 60:02d}-{hi // 60:02d}:{hi % 60:02d}"
+
+
 def plan_calls(repo: Repo, store: Store | None = None, date: Date | None = None) -> list[PlannedCall]:
     cfg = rules()["planner"]
     date = date or config.REFERENCE_DATE
@@ -77,8 +84,9 @@ def plan_calls(repo: Repo, store: Store | None = None, date: Date | None = None)
         window = prefs.preferred_calling_window
         if cb:
             codes.append("CALLBACK_REQUESTED")
-            window = _window_for_time(cb.time, cfg["windows"]) if cb.time else window
-            window = window or prefs.preferred_calling_window
+            if cb.time:  # honour the retailer's own time, even where no configured window covers it
+                window = (_window_for_time(cb.time, cfg["windows"])
+                          or _callback_window(cb.time, cfg.get("callback_tolerance_min", 30)))
         if attempts:
             ws = cfg["windows"]
             base = ws.index(window) if window in ws else 0

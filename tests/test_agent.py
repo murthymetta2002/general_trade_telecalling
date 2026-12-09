@@ -83,9 +83,15 @@ def test_confirm_requires_read_back_and_quoted_yes(dbcopy, tmp_path):
     assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["error"] == "READ_BACK_REQUIRED"
     run_tool(s, "read_back_order", {})
     assert run_tool(s, "confirm_order", {"retailer_words": "yes please"})["error"] == "EXPLICIT_YES_REQUIRED"
+    s.last_user_text = "Haan, confirm kar dijiye!"   # same retailer turn as the read-back: does not count
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan confirm"})["error"] == "READ_BACK_REQUIRED"
+    s.retailer_turn += 1
+    s.last_user_text = "haan theek hai but nahi"
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["error"] == "EXPLICIT_YES_REQUIRED"
     s.last_user_text = "nahi abhi confirm mat karo"
     assert run_tool(s, "confirm_order", {"retailer_words": "confirm"})["error"] == "EXPLICIT_YES_REQUIRED"
     s.last_user_text = "Haan, confirm kar dijiye!"
+    assert run_tool(s, "confirm_order", {"retailer_words": "kar dijiye"})["error"] == "EXPLICIT_YES_REQUIRED"  # no yes word
     r = run_tool(s, "confirm_order", {"retailer_words": "haan confirm kar dijiye"})
     assert r["ok"] and r["order_id"].startswith("ORD-")
 
@@ -172,8 +178,10 @@ def test_three_concurrent_sessions_isolated(dbcopy, tmp_path):  # NFR-10
         s = make_session(dbcopy, tmp_path, rid)
         llm = ScriptedProvider([
             T("verify_identity", is_retailer=True), T("add_item", product=sku_words, quantity=str(qty)),
-            T("read_back_order"), T("confirm_order", retailer_words="yes confirm"), say("done")])
+            T("read_back_order"), say("read back"),
+            T("confirm_order", retailer_words="yes confirm"), say("done")])
         a = Agent(s, llm)
+        a.respond("parachute order")
         a.respond("yes confirm")
         results[rid] = s
 
@@ -212,3 +220,54 @@ def test_retry_with_backoff():
     assert with_retries(fn, retryable=lambda e: getattr(e, "code", 0) == 429, sleep=lambda _: None).text == "ok"
     with pytest.raises(LLMError):
         with_retries(lambda: (_ for _ in ()).throw(ValueError("bad")), retryable=lambda e: False, sleep=lambda _: None)
+
+
+def test_negation_detected_in_devanagari(dbcopy, tmp_path):
+    from gtt.agent.tools import _is_explicit_yes
+    assert not _is_explicit_yes("ठीक है", "ठीक है लेकिन नहीं, रुको")
+    assert _is_explicit_yes("ठीक है", "हाँ ठीक है, भेज दो")
+
+
+def test_purchase_history_hidden_until_identity_verified(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    s.identity_verified = False
+    r = run_tool(s, "get_product_info", {"query": "Saffola Gold 5 litre"})
+    assert r["ok"] and all("bought_before" not in p for p in r["products"])
+    s.identity_verified = True
+    r = run_tool(s, "get_product_info", {"query": "Saffola Gold 5 litre"})
+    assert all("bought_before" in p for p in r["products"])
+
+
+def test_failed_order_save_reopens_cart_for_retry(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    run_tool(s, "read_back_order", {})
+    s.retailer_turn += 1
+    s.last_user_text = "haan theek hai"
+    real = s.orders.place
+    s.orders.place = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
+    r = run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})
+    assert r["error"] == "ORDER_SAVE_FAILED" and r["retryable"] and s.cart.status == "READ_BACK" and s.order is None
+    s.orders.place = real
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["ok"]
+
+
+def test_llm_failure_after_order_placed_keeps_order_outcome(dbcopy, tmp_path):
+    from gtt.agent.llm import LLMError
+    s = make_session(dbcopy, tmp_path, "R003")
+
+    class Flaky(ScriptedProvider):
+        def generate(self, *a, **k):
+            if not self.script:
+                raise LLMError("503 after retries")
+            return super().generate(*a, **k)
+
+    llm = Flaky([T("verify_identity", is_retailer=True), T("add_item", product="Parachute 500 ml", quantity="3"),
+                 T("read_back_order"), say("read back")])
+    a = Agent(s, llm)
+    a.respond("parachute order")
+    llm.script.extend([T("confirm_order", retailer_words="yes confirm")])
+    reply = a.respond("yes confirm")   # confirm succeeds, then the goodbye generate() fails
+    assert s.order is not None and s.outcome == "ORDER_PLACED" and s.ended
+    assert not s.store.list_events(type="TECH_FAILURE") and not s.store.list_events(type="CALLBACK")
+    assert "call back" not in reply.lower() and "dobara" not in reply.lower()

@@ -116,3 +116,28 @@ def test_only_a_bad_time_maps_to_422(db_path, tmp_path, monkeypatch):
     for bad in ("25:99", "abc", ""):
         assert c.post("/dial", json={"contact_id": "TEST-0003", "at": bad}).status_code == 422
     assert c.post("/dial", json={"contact_id": "TEST-0003", "at": "15:30"}).status_code == 200
+
+
+def test_callback_outside_configured_windows_is_dialable_at_the_requested_time(d):
+    d.store.add_event(Event(retailer_id="R003", type="CALLBACK", summary="call at 2:30",
+                            payload={"date": "2026-11-20", "time": "14:30"}))
+    p = next(x for x in plan_calls(d.repo, d.store) if x.retailer_id == "R003")
+    assert p.window == "14:00-15:00" and p.callback_time == "14:30"
+    res = d.dial("TEST-0003", "14:30")
+    assert res.connected and res.code == "OK"        # no override needed for the retailer's own requested time
+
+
+def test_connected_call_closes_the_open_callback(d):
+    ev = d.store.add_event(Event(retailer_id="R003", type="CALLBACK", summary="call at 17:00",
+                                 payload={"date": "2026-11-20", "time": "17:00"}))
+    assert d.dial("TEST-0003", "17:00", simulate="no_answer").status == "NO_ANSWER"
+    assert d.store.pending_callbacks()                # a missed call leaves it open
+    assert d.dial("TEST-0003", "10:30").connected   # the retry rotates to another window
+    assert not d.store.pending_callbacks()
+    assert [e.status for e in d.store.list_events(type="CALLBACK")] == ["DONE"] and ev.event_id
+
+
+def test_do_not_call_cancels_pending_callbacks(d):
+    d.store.add_event(Event(retailer_id="R003", type="CALLBACK", payload={"date": "2026-11-20", "time": "17:00"}))
+    d.store.add_event(Event(retailer_id="R003", type="DO_NOT_CALL"))
+    assert [e.status for e in d.store.list_events(type="CALLBACK")] == ["CANCELLED"]

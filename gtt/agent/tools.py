@@ -12,6 +12,7 @@ say. Guardrails enforced here, never in the prompt:
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import date as Date
 from typing import Any
 
@@ -25,7 +26,7 @@ from gtt.brain.recommend import recommend
 from gtt.brain.rules import rules
 from gtt.data.repo import NotFound
 from gtt.eval.guards import COMPETITOR_BRANDS
-from gtt.orders.cart import CartError
+from gtt.orders.cart import CartError, Change
 from gtt.orders.pricing import price_info, price_order
 from gtt.orders.understand import interpret
 from gtt.orders.validation import make_revalidator, validate_line
@@ -34,6 +35,11 @@ from gtt.store import Event
 NEGATIONS = {"no", "not", "nahi", "nahin", "nai", "mat", "ruko", "wait", "cancel", "dont", "don't", "never",
              "नहीं", "नही", "मत", "रुको", "illa", "vendam", "nako", "naka", "kaadu", "vaddu", "beda", "venda",
              "illai", "না", "நோ", "இல்லை", "வேண்டாம்"}
+AFFIRMATIVES = {"yes", "yeah", "yep", "ya", "yup", "haan", "han", "haa", "ha", "hanji", "ji", "ok", "okay", "theek",
+                "thik", "sahi", "bilkul", "correct", "right", "sure", "confirm", "confirmed", "done", "kardo",
+                "bhej", "bhejdo", "proceed", "aam", "aamam", "sari", "seri", "avunu", "avnu", "houdu", "haudu",
+                "hoy", "ho", "hoyi", "हाँ", "हां", "हा", "जी", "ठीक", "सही", "बिल्कुल", "बिलकुल", "भेज", "करो",
+                "हो", "होय", "ஆம்", "சரி", "అవును", "సరే", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി", "হ্যাঁ", "ঠিক", "હા", "ઠીક"}
 LANGUAGES = ["Hindi", "English", "Tamil", "Gujarati", "Marathi", "Telugu", "Kannada", "Malayalam", "Bengali",
              "Odia", "Assamese"]
 
@@ -195,12 +201,15 @@ def get_product_info(s: CallSession, query: str) -> dict:
                     "products, prices or details.", brands_available=brands)
     skus = [c.sku_id for c in line.candidates] or ([line.sku_id] if line.sku_id else [])
     items = []
+    bought = {h.sku_id for h in s.repo.get_history(s.retailer_id)} if s.identity_verified else None
     for sku in skus:
         p = s.repo.get_product(sku)
         st = s.repo.get_stock(s.retailer_id, sku)
-        items.append({**price_info(s.repo, sku), "pack_size": p.pack_size, "category": p.category,
-                      "stock_status": st.status, "available_units": st.available_units,
-                      "bought_before": sku in {h.sku_id for h in s.repo.get_history(s.retailer_id)}})
+        item = {**price_info(s.repo, sku), "pack_size": p.pack_size, "category": p.category,
+                "stock_status": st.status, "available_units": st.available_units}
+        if bought is not None:  # purchase history only after identity is verified (CS15)
+            item["bought_before"] = sku in bought
+        items.append(item)
     return ok(products=items, note="Only state facts listed here. For anything else (ingredients, schemes, "
                                    "delivery dates, credit) say you don't have it and use report_signal OUT_OF_SCOPE.")
 
@@ -318,6 +327,7 @@ def read_back_order(s: CallSession) -> dict:
         s.cart.read_back()
     except CartError as e:
         return e.as_dict()
+    s.read_back_turn = s.retailer_turn
     view = _cart_view(s)
     s.log("read_back", version=s.cart.version, order_value_inr=view["order_value_inr"])
     high = evaluate(Signal.ORDER_VALUE_HIGH, value=view["order_value_inr"],
@@ -327,12 +337,19 @@ def read_back_order(s: CallSession) -> dict:
                                                                 if high else ""))
 
 
+def _tokens(text: str) -> list[str]:
+    """Lower-case words; punctuation and symbols become spaces but combining marks (Indic matras) are kept."""
+    text = unicodedata.normalize("NFC", text.lower())
+    return "".join(" " if unicodedata.category(c)[0] in "PS" else c for c in text).split()
+
+
 def _is_explicit_yes(evidence: str, last_user: str) -> bool:
-    norm = lambda x: re.sub(r"[^\w\s]", " ", x.lower()).split()
-    ev, last = norm(evidence), norm(last_user)
+    ev, last = _tokens(evidence), _tokens(last_user)
     if not ev or " ".join(ev) not in " ".join(last):
         return False  # must be quoted from what the retailer actually said
-    return not (set(last) & NEGATIONS)
+    if set(last) & NEGATIONS:
+        return False
+    return bool(set(ev) & AFFIRMATIVES)  # the quote must itself say yes
 
 
 def confirm_order(s: CallSession, retailer_words: str) -> dict:
@@ -341,11 +358,23 @@ def confirm_order(s: CallSession, retailer_words: str) -> dict:
     if not _is_explicit_yes(retailer_words, s.last_user_text):
         return fail("EXPLICIT_YES_REQUIRED", "Quote the retailer's own words of confirmation from their last "
                     "reply. If they have not clearly said yes, ask again.")
+    if s.read_back_turn is None or s.retailer_turn <= s.read_back_turn:
+        # The yes must come in a retailer turn after the read-back was spoken, not the one that prompted it.
+        return fail("READ_BACK_REQUIRED", "Read the order back to the retailer first and wait for their reply "
+                    "before confirming; their earlier words do not count.")
     try:
         s.cart.confirm(retailer_words, revalidate=make_revalidator(s.repo, s.retailer_id, s.cart))
     except CartError as e:
         return {**e.as_dict(), "cart": _cart_view(s)}
-    rec, _ = s.orders.place(s.repo, s.cart, s.language)
+    try:
+        rec, _ = s.orders.place(s.repo, s.cart, s.language)
+    except Exception as exc:  # nothing was persisted: reopen the cart so the retailer's yes can be retried
+        s.cart.status, s.cart.confirmation_evidence = "READ_BACK", None
+        s.cart.history.append(Change(version=s.cart.version, op="confirm_failed", note=type(exc).__name__))
+        s.log("order_save_failed", error=f"{type(exc).__name__}: {exc}"[:200])
+        return fail("ORDER_SAVE_FAILED", "The order could not be saved just now. Do not tell the retailer it is "
+                    "placed; apologise, say you are retrying and call confirm_order again with the same words.",
+                    retryable=True)
     s.order, s.outcome = rec, "ORDER_PLACED"
     if "HIGH_VALUE_REVIEW" in rec.flags:
         _event(s, "ORDER_FLAG", f"Order {rec.order_id} value {rec.order_value_inr} is unusually high", "MEDIUM",

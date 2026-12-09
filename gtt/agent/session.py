@@ -49,6 +49,7 @@ class CallSession:
         self.shelf: dict[str, ShelfReport] = {}
         self.clarifications: dict[str, int] = {}
         self.pending_qty: dict[str, tuple[int, int]] = {}  # sku -> (qty, retailer turn it was questioned in)
+        self.read_back_turn: int | None = None  # retailer_turn when the cart was last read back
         self.retailer_turn = 0                # number of retailer turns so far
         self.asr_confidence: float | None = None  # STT confidence of the current retailer turn (None = unknown)
         self.order: OrderRecord | None = None
