@@ -44,6 +44,13 @@ python -m gtt.eval.run --scenario CS01 --mode persona
 python -m gtt.eval.metrics                       # metrics section of docs/eval_report.md from call logs
 ```
 
+## Hosted demo (rule-based, no keys)
+`render.yaml` deploys the console as a Render web service (D-33): Render dashboard → **New → Blueprint** → this repository.
+- The host runs the rule-based agent (`GTT_LLM_PROVIDER=rules`) and holds no API keys.
+- Opening the URL redirects to `/console`; `/health` reports the agent mode.
+- The free tier sleeps when idle, so the first request takes 30–60 s.
+- Data resets on every restart.
+
 ![Ops console](docs/img/console.png)
 
 ## Status

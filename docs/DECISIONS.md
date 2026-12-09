@@ -342,6 +342,30 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Screenshot-diff visual testing (brittle for a page whose content changes on every run).
   - Running on all three OSes (macOS minutes cost 10× on a private repo, for no extra coverage).
 
+## D-33 · Host the rule-based demo on Render (one long-running web service), not Vercel
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `render.yaml` defines one free Render web service with these settings:
+  - **Build:** `pip install -e .`, editable, because `gtt/config.py` locates `data/`, `config/` and `schemas/` relative to the source checkout.
+  - **Start:** `python -m gtt.data.load`, then `uvicorn` on `$PORT`.
+  - **Health check:** `/health`.
+  - **Agent mode:** `GTT_LLM_PROVIDER=rules`, and no API keys are set on the host.
+  - **Landing page:** `/` redirects to `/console`.
+- **Why:** The user asked to host the app to check the rule-based agent before any work that calls external APIs (2026-12-09). The console needs three things a long-running server provides and Vercel's Python functions don't:
+  - a WebSocket for its live panels;
+  - live calls held in one process's memory (`CallManager`);
+  - a writable SQLite file.
+
+  Render runs the app unchanged.
+- **Trade-offs:**
+  - **Wake-up delay:** the free tier sleeps after 15 minutes idle, so the first request takes about 30–60 seconds.
+  - **Ephemeral disk:** orders, events and live calls disappear on each restart or deploy, which suits a demo with synthetic data. The database is rebuilt from the tracked workbook every time.
+  - **Public access:** the URL is public and the API has no authentication. That is acceptable only because the data is synthetic and no keys are present.
+- **Rejected:**
+  - Vercel, which would need a polling console, a hosted database and serialised call state: about half a day of work and new failure modes.
+  - Hugging Face Spaces (a Docker build, slower to iterate).
+  - Deploying the LLM mode publicly (it would spend the free-tier key's quota for anyone who visits).
+
 ---
 
 ## How to add a decision
