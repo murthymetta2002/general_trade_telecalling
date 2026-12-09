@@ -203,7 +203,7 @@ def test_live_view_never_shares_the_calls_db_connection(db_path, tmp_path, monke
         _, call = mgr.start("TEST-0003", "15:30", None, None, "answer")
         stop = threading.Event()
 
-        def poll():
+        def poll(call=call, stop=stop):
             while not stop.is_set():
                 try:
                     call.state()
