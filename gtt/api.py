@@ -72,7 +72,7 @@ from pydantic import BaseModel  # noqa: E402
 
 from gtt.brain.planner import PlannedCall, plan_calls  # noqa: E402
 from gtt.data.repo import Repo  # noqa: E402
-from gtt.dialler import Dialler, DialResult  # noqa: E402
+from gtt.dialler import Dialler, DialResult, _hhmm  # noqa: E402
 
 
 class DialRequest(BaseModel):
@@ -86,7 +86,10 @@ class DialRequest(BaseModel):
 @app.get("/plan", response_model=list[PlannedCall], tags=["dialler"], summary="Today's prioritised call list")
 def get_plan(date: Date | None = None):
     conn = connect(config.DB_PATH)
-    return plan_calls(Repo(conn=conn), Store(conn), date)
+    try:
+        return plan_calls(Repo(conn=conn), Store(conn), date)
+    finally:
+        conn.close()
 
 
 @app.post("/dial", response_model=DialResult, tags=["dialler"],
@@ -95,15 +98,17 @@ def post_dial(req: DialRequest):
     """Always 200: refusals come back with status REFUSED and a code (UNKNOWN_CONTACT, DO_NOT_CALL,
     OUTSIDE_WINDOW, MAX_ATTEMPTS) so the console can show the message."""
     try:
-        return Dialler(connect(config.DB_PATH)).dial(req.contact_id, req.at, req.date, req.override_reason,
-                                                     req.simulate)
-    except ValueError as e:  # bad HH:MM
+        _hhmm(req.at)                      # validate first, so only a bad time maps to 422
+    except ValueError:
         raise HTTPException(422, f"Invalid time {req.at!r}: use HH:MM") from None
+    with Dialler(connect(config.DB_PATH)) as d:
+        return d.dial(req.contact_id, req.at, req.date, req.override_reason, req.simulate)
 
 
 @app.get("/dial/log", tags=["dialler"], summary="Audit log of dial attempts, newest first")
 def dial_log(limit: int = 100):
-    return Dialler(connect(config.DB_PATH)).log(limit)
+    with Dialler(connect(config.DB_PATH)) as d:
+        return d.log(limit)
 
 
 # ---------------------------------------------------------------- ops console (#39)

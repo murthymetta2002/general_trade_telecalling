@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from gtt import config
 from gtt.brain.cross_sell import CallFlags
 from gtt.brain.quantity import ShelfReport
 from gtt.data.load import connect

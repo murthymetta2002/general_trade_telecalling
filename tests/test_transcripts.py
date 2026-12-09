@@ -1,5 +1,4 @@
 """Transcripts (#36): retrievable by call_id, linked to orders and events, masked and secret-free."""
-import json
 import shutil
 
 import pytest

@@ -1,5 +1,4 @@
 """#30 runner and #31 checks, exercised with a scripted agent (no API key needed)."""
-import pytest
 
 from gtt.agent.llm import LLMResponse, ScriptedProvider, ToolCall
 from gtt.eval.run import run_scenario

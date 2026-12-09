@@ -102,3 +102,17 @@ def test_api_plan_and_dial(db_path, tmp_path, monkeypatch):
     assert r["status"] == "NO_ANSWER" and r["next_window"] == "17:00-19:00"
     assert c.post("/dial", json={"contact_id": "TEST-0080", "at": "25:99"}).status_code == 422
     assert [x["code"] for x in c.get("/dial/log").json()] == ["NO_ANSWER", "DO_NOT_CALL"]
+
+
+def test_only_a_bad_time_maps_to_422(db_path, tmp_path, monkeypatch):
+    """A bad HH:MM is a 422; other errors must not be reported as 'Invalid time'."""
+    from fastapi.testclient import TestClient
+
+    from gtt import api, config
+    p = tmp_path / "api2.db"
+    shutil.copy(db_path, p)
+    monkeypatch.setattr(config, "DB_PATH", p)
+    c = TestClient(api.app)
+    for bad in ("25:99", "abc", ""):
+        assert c.post("/dial", json={"contact_id": "TEST-0003", "at": bad}).status_code == 422
+    assert c.post("/dial", json={"contact_id": "TEST-0003", "at": "15:30"}).status_code == 200

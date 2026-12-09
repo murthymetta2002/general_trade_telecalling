@@ -3,7 +3,7 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
-from gtt import api, config
+from gtt import api
 from gtt.data.load import connect
 from gtt.store import EVENT_TYPES, Event, Store
 

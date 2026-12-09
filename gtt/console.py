@@ -83,7 +83,8 @@ class CallManager:
 
     def start(self, contact_id: str, at: str, date: Date | None = None, override_reason: str | None = None,
               simulate: str = "answer") -> tuple[DialResult, LiveCall | None]:
-        res = Dialler(connect(config.DB_PATH)).dial(contact_id, at, date, override_reason, simulate)
+        with Dialler(connect(config.DB_PATH)) as d:
+            res = d.dial(contact_id, at, date, override_reason, simulate)
         if not res.connected:
             return res, None
         provider = self.provider_factory()          # raises LLMError when no key is configured

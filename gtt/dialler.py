@@ -91,6 +91,15 @@ class Dialler:
         with conn:
             conn.executescript(DIAL_LOG_SCHEMA)
 
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self) -> "Dialler":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
     # ------------------------------------------------------------------ public
     def dial(self, contact_id: str, at: str, date: Date | None = None, override_reason: str | None = None,
              simulate: Literal["answer", "no_answer"] = "answer") -> DialResult:

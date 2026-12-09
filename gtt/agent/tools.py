@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from datetime import date as Date
-from typing import Any, Callable
+from typing import Any
 
 from gtt import config
 from gtt.agent.session import CallSession
@@ -269,7 +269,7 @@ def add_item(s: CallSession, product: str, quantity: str | int | None = None, un
                 return _clarify(s, line.sku_id or line.text, line)
             targets.append((line.sku_id, line.qty, line.unit))
     added = []
-    for sku, qty, u in targets:
+    for sku, qty, _unit in targets:
         if err := _gate_quantity(s, sku, qty):
             return err
         try:
