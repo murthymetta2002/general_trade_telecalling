@@ -103,5 +103,5 @@ def test_report_label_never_raises_for_relative_or_outside_paths(tmp_path):
     from pathlib import Path
     from gtt.eval.run import _label
     assert _label(None) == "run"
-    assert _label(Path("runs/mine")) == str(Path("runs/mine"))          # relative to the cwd (inside the repo)
-    assert _label(tmp_path) == str(tmp_path)                            # outside the repo
+    assert _label(Path("runs/mine")) in ("runs/mine", Path("runs/mine").resolve().as_posix())  # cwd-relative
+    assert _label(tmp_path) == tmp_path.as_posix()                      # outside the repo

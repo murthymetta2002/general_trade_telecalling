@@ -86,3 +86,34 @@ C1–C10 are listed in [DECISIONS.md](DECISIONS.md). The requirement-specific on
 ## 5. Not required, and therefore not a compromise
 - **Real telephony** (#37): the brief requires calls to be simulated or consent-based. Simulation fully meets it; telephony stays a stretch goal.
 - **ML-trained recommendations**: the brief asks for recommendations from buying patterns and an explanation of the logic. Explainable rules meet both (D-12).
+
+## 6. Rule-based mode (no API key): how each functional requirement is verified
+
+Every FR also holds with no LLM at all (epic #55, D-30). The business rules are the same tools in both modes; the rule engine (`gtt/agent/rules/`) only replaces understanding and wording. All checks below run offline in CI on Linux, macOS and Windows.
+
+| ID | How rule mode meets it | Verified by (rule mode) |
+|---|---|---|
+| FR-01 | The agent speaks first after the dialler connects | `test_console_call_with_no_key`, `test_chat_cli_runs_with_no_key` |
+| FR-02 | Dial by contact ID; `verify_identity` from yes/no/staff/neighbour cues; public brief until verified | CS15; `test_intents` (identity rows) |
+| FR-03 | Templates for all 10 dataset languages + English; switch on request ("English mein", "let's talk in Tamil") or by script | `test_sweep_all_languages_place_an_order_in_their_language`, CS05, SS1, `test_switching_back_to_hindi_and_by_script` |
+| FR-04 | Stock question on the top due item; `note_shelf_stock` from "kam hai / khatam / 5 bache" | CS01, `test_shelf_stock_drives_the_first_suggestion` |
+| FR-05 | "Last time you took 12" from the recommender's last quantity | CS01 transcript; sweep |
+| FR-06 / FR-07 | First suggestion from `get_recommendations` (in stock only); cross-sell from `get_cross_sell` | CS01, CS14 |
+| FR-08 / FR-09 | `get_product_info` answers with catalogue facts; other brands → "not in the Marico range"; out-of-data → INFO_REQUEST | `test_product_questions_use_catalogue_facts_only` (15 questions, guard clean) |
+| FR-10 | Item clauses parsed by `understand.py`; %, rupees, times and "do minute" are never quantities; boxes → ask pieces | CS07, CS11, CS12, SS5, `test_quantities_ignore_prices_times_and_percentages` |
+| FR-11 | One cross-sell after the first item; "no" accepted at once | CS14, OB3 |
+| FR-12 / FR-15 | `read_back_order` lists every line and the total; `confirm_order` only on a later explicit yes | CS17, `test_no_order_without_read_back_and_a_later_yes` |
+| FR-13 / FR-14 / FR-22 | Tool refusals (EXCEEDS_STOCK, OUT_OF_STOCK + alternative) become one question | CS03, CS13, SS2 |
+| FR-16 | Prices only from tools; discount declined and logged | CS08, OB1 |
+| FR-17 | Same order record path | All order-placing cards |
+| FR-18 | Objections answered once from facts, second "no" final | OB1–OB6 |
+| FR-19 | Busy / refuse-but-callback with time and date parsing ("shaam 5 baje", "agle hafte somvaar 12 baje") | CS02, SS6, `test_parse_time`, `test_parse_date` |
+| FR-20 | Complaint logged and escalated; past-order quantities never become a new order | CS06, SS3 |
+| FR-21 | Human request → escalate + callback; repeated misunderstanding → callback, never a loop | CS10, OB4, `test_repeated_misunderstanding_books_a_callback_instead_of_looping` |
+| FR-23 | "10 nahi, 15", "Parachute 20 nahi, 25 kar do", corrections at read-back re-read the full order | CS04, CS17, SS4 |
+| FR-24 | DNC, wrong person, not interested, unclear audio, market insight | CS09, CS15, CS16, CS18, CS19 |
+| FR-25 | Planner and dialler are rule-based in both modes | `tests/test_planner.py`, `tests/test_dialler.py` |
+| FR-27 | All 6 surprise scenarios pass with no key | SS1–SS6 |
+| NFR-07 | "Are you a robot?" answered honestly; it is not treated as a request for a human | `test_are_you_a_robot_is_answered_honestly` |
+| NFR-10 | Per-call provider instance; 3 concurrent calls isolated | `test_three_concurrent_rule_calls_do_not_share_state` |
+| NFR-12 | Agent turns ≤ 25 words on average | `test_agent_turns_average_25_words_or_less_across_the_cards` |

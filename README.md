@@ -16,10 +16,14 @@ All data in `data/` is synthetic and illustrative. No real calls are placed: out
 - Decision log (choices, reasoning, trade-offs, rejected alternatives): [docs/DECISIONS.md](docs/DECISIONS.md)
 - Work tracking: GitHub issues. Epics are parent issues with user stories as sub-issues.
 
+## Two modes: works with or without API keys
+- **No key needed.** With no `GEMINI_API_KEY`, the agent runs in **rule-based mode** (D-30). A deterministic engine in `gtt/agent/rules/` handles the full sales call: identity, stock, recommendations, ordering, clarifications, cross-sell, read-back, confirmation, callbacks, complaints, objections and product questions, in all 10 dataset languages. The business rules are the same guarded tools as LLM mode, and all 31 scenario cards pass.
+- **With a key**, `GTT_LLM_PROVIDER=auto` (the default) switches to Gemini for natural conversation. Set `GTT_LLM_PROVIDER=rules` or `gemini` to force one.
+
 ## Quick start
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"
-cp .env.example .env            # add GEMINI_API_KEY (LLM) and SARVAM_API_KEY (voice)
+cp .env.example .env            # optional: GEMINI_API_KEY (LLM) and SARVAM_API_KEY (voice); no key = rule mode
 python -m gtt.data.load         # workbook -> SQLite (gtt.db)
 python -m gtt.data.quality      # regenerate docs/data_quality.md
 
@@ -32,7 +36,9 @@ python -m gtt.chat --retailer R003 --at 10:15 --override "asked for a morning ca
 
 uvicorn gtt.api:app --reload    # console at http://127.0.0.1:8000/console ; API docs at /docs
 
-pytest                          # offline tests (no API keys needed)
+pytest                          # offline tests (no API keys needed), incl. every scenario in rule mode
+python -m gtt.eval.run --scenario all --provider rules --report   # 31 cards, no key; updates docs/eval_report.md
+python -m gtt.eval.sweep --report                # one ordering call per language, no key
 pytest -m live                  # scenario suite against the real LLM (needs GEMINI_API_KEY)
 python -m gtt.eval.run --scenario CS01 --mode persona
 python -m gtt.eval.metrics                       # metrics section of docs/eval_report.md from call logs

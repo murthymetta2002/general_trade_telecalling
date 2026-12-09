@@ -7,7 +7,9 @@ Retailer modes:
   scripted: fixed retailer turns from the scenario card (deterministic apart from the agent's LLM)
   persona : an LLM plays the retailer from the scenario card (goal, language, twist)
 
-  python -m gtt.eval.run --scenario CS01 [--mode scripted|persona] [--db PATH]
+  python -m gtt.eval.run --scenario CS01 [--mode scripted|persona] [--db PATH] [--provider auto|rules|gemini]
+
+With no API key the agent is the rule-based engine (D-30); persona mode needs an LLM to play the retailer.
 """
 from __future__ import annotations
 
@@ -152,12 +154,16 @@ def main() -> None:
                     help="run directory for call logs + results.json (default for 'all': runs/<timestamp>)")
     ap.add_argument("--report", action="store_true",
                     help="write scenario results and metrics into docs/eval_report.md")
+    ap.add_argument("--provider", default=None, help="auto (default) | rules | gemini")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     ids = list(SCENARIOS) if a.scenario == "all" else [a.scenario]
     out = a.out or (config.ROOT / "runs" / time.strftime("%Y%m%d-%H%M%S") if a.scenario == "all" else None)
     log_dir = out / "logs" if out else None
-    provider = get_provider()
+    provider = get_provider(a.provider)
+    if a.mode == "persona" and provider.name == "rules":
+        sys.exit("Persona mode needs an LLM to play the retailer: set GEMINI_API_KEY, or use --mode scripted.")
+    print(f"agent provider: {provider.name} / {provider.model}")
     results = []
     for sid in ids:
         fs = run_scenario(SCENARIOS[sid], provider, a.db, a.mode, log_dir=log_dir)
@@ -181,6 +187,7 @@ def main() -> None:
     if a.report:
         write_eval_report(results, log_dir, provider, label=_label(out),
                           db_path=a.db)
+    sys.exit(0 if passed == len(results) else 1)
 
 
 def _label(out: Path | None) -> str:
@@ -188,9 +195,9 @@ def _label(out: Path | None) -> str:
     if not out:
         return "run"
     try:
-        return str(out.resolve().relative_to(config.ROOT.resolve()))
+        return out.resolve().relative_to(config.ROOT.resolve()).as_posix()
     except ValueError:
-        return str(out)
+        return out.as_posix()
 
 
 def results_table(results: list[dict], provider_label: str) -> str:
@@ -203,13 +210,19 @@ def results_table(results: list[dict], provider_label: str) -> str:
     return "\n".join(lines)
 
 
+def report_suffix(provider) -> str:
+    """Rule-mode results get their own report sections, so LLM results can sit beside them (D-30)."""
+    return "-rules" if provider.name.startswith("rules") else ""
+
+
 def write_eval_report(results: list[dict], log_dir: Path | None, provider, label: str,
                       db_path: Path | str | None = None) -> None:
     from gtt.eval import metrics
-    metrics.write_section("scenarios", results_table(results, f"{provider.name} / {provider.model}"))
+    suffix = report_suffix(provider)
+    metrics.write_section("scenarios" + suffix, results_table(results, f"{provider.name} / {provider.model}"))
     if log_dir:
         agg = metrics.aggregate(metrics.collect(log_dir, db_path))
-        metrics.write_report(metrics.render(agg, f"{len(results)} scenario calls in {label}"))
+        metrics.write_section("metrics" + suffix, metrics.render(agg, f"{len(results)} scenario calls in {label}"))
     print(f"report updated: {metrics.REPORT}")
 
 

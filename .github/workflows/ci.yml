@@ -54,3 +54,13 @@ jobs:
           python -m gtt.presets
           python -m gtt.chat --retailer R001 && exit 1 || echo "DNC retailer refused, as expected"
           python scripts/cost_model.py > /dev/null
+
+      # The whole product with no API key (D-30): every scenario card and the language sweep, end to end via the CLIs.
+      - name: Rule-mode eval (no keys)
+        shell: bash
+        env:
+          GTT_LLM_PROVIDER: rules
+        run: |
+          python -m gtt.eval.run --scenario all --provider rules --out runs/ci > runs-ci.txt || { tail -60 runs-ci.txt; exit 1; }
+          tail -1 runs-ci.txt
+          python -m gtt.eval.sweep
