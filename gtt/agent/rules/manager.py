@@ -137,14 +137,14 @@ class RuleBasedProvider:
 
         # English turns count up, Hindi/Indic turns reset, short neutral turns ("Yes", "Bas") leave it as is
         st.english_streak = st.english_streak + 1 if a.english else 0 if a.indic else st.english_streak
-        if not a.language and s.language != "English" and st.english_streak >= 2:
+        if not a.language and s.language != "English" and (st.english_streak >= 2 or a.clearly_english):
             a.language = "English"  # two plain-English turns in a row: mirror the retailer (FR-03)
             a.intents.add("LANGUAGE")
         if a.language:
             yield from self.call("set_language", language=a.language)
             parts.append(("switched", {}))
             others = a.intents - {"LANGUAGE", "YES", "NO"}
-            if not others and st.last:
+            if a.language_explicit and not others and st.last:   # "let's talk in English": re-ask in English
                 return self._render(parts + [st.last])
 
         if a.has("DNC"):
@@ -328,6 +328,9 @@ class RuleBasedProvider:
 
         if st.phase == "ASK_TIME" and a.yes:
             return (yield from self._open_order())
+
+        if a.products and a.item_clauses:   # a bare product name ("Parachute 500 ml"): ask how many
+            return (yield from self._add_items(a))
 
         st.misunderstood += 1
         if st.misunderstood >= MAX_MISUNDERSTOOD:

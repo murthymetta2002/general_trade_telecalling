@@ -103,7 +103,9 @@ def test_polarity_follows_the_first_word():
     ("shaam 5 baje ke baad call karna", "17:00"), ("kal subah 11 baje", "11:00"), ("somvaar 12 baje", "12:00"),
     ("2:30 pe call karo", "14:30"), ("call me at 5 pm", "17:00"), ("raat 8 baje", "20:00"),
     ("saade 4 baje", "16:30"), ("after 6", "18:00"), ("10 baje", "10:00"), ("dopahar 3 baje", "15:00"),
-    ("paanch baje", "17:00"), ("abhi nahi", None),
+    ("paanch baje", "17:00"), ("abhi nahi", None), ("shaam ko", "17:00"), ("subah", "10:00"),
+    ("saayangalam 6 manikku", "18:00"), ("kaalai 10 manikku", "10:00"), ("sanje 5 gantege", "17:00"),
+    ("bikele 4 tay", "16:00"), ("sandhyakali 6 vajta", "18:00"),
 ])
 def test_parse_time(text, expected):
     assert parse_time(f" {text} ") == expected

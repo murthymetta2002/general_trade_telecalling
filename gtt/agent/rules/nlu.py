@@ -80,7 +80,8 @@ COMPETITOR = ["dusri company", "doosri company", "other company", "another compa
               "offer de rahi", "offer de raha", "unka maal"]
 COMPLAINT = ["galat", "wrong order", "wrong product", "wrong item", "complaint", "shikayat", "kam aaye", "kam aaya",
              "short aaya", "short aaye", "damage", "toota", "tuta", "tooti", "expired", "kharab", "missing",
-             "nahi aaya", "nahi aaye", "गलत", "शिकायत", "faulty", "leak"]
+             "nahi aaya", "nahi aaye", "गलत", "शिकायत", "faulty", "leak", "was wrong", "were wrong", "got less",
+             "got only", "received only", "short supply", "broken", "damaged", "leaking", "instead of"]
 SWAP_COMPLAINT = re.compile(r"ki jagah\b.*\b(?:aaya|aaye|aayi|mila|mile|bheja|bheje|diya)\b|instead of\b.*\b(?:came|sent|got)\b")
 DELIVERY = ["delivery late", "late delivery", "late aayi", "late aaya", "der se aaya", "der se aayi", "deri",
             "delivery nahi", "delivery theek", "delivery slow", "delivery delay", "delayed", "din late"]
@@ -120,7 +121,7 @@ ENGLISH_WORDS = {"the", "please", "send", "want", "is", "are", "i", "you", "my",
                  "all", "and", "of", "to", "for", "what", "how", "much", "need", "give", "me", "speaking", "yes",
                  "no", "ok", "okay", "add", "also", "would", "like", "have", "do", "don't", "some", "more", "thanks",
                  "thank", "with", "just", "only", "go", "ahead", "sure", "right", "good", "fine"}
-INDIC_WORDS = {"hai", "hain", "ke", "ka", "ki", "mein", "me", "nahi", "haan", "bhej", "kar", "ji", "aur", "kya",
+INDIC_WORDS = {"hai", "hain", "ke", "ka", "ki", "mein", "nahi", "haan", "bhej", "kar", "ji", "aur", "kya",
                "toh", "bas", "hoon", "hu", "bolo", "boliye", "theek", "achha", "chahiye", "dijiye", "abhi", "baad"}
 PIECE_WORDS = ["pieces", "piece", "pcs", "pc", "nag", "units", "unit", "bottle", "bottles", "packet", "packets"]
 LANG_NAMES = {
@@ -160,6 +161,8 @@ class Analysis:
     polarity: str | None = None                             # "YES"/"NO": whichever the retailer said first
     english: bool = False                                   # the whole turn is plain English
     indic: bool = False                                     # Hindi/Indic words or script in the turn
+    clearly_english: bool = False
+    language_explicit: bool = False                         # "let's talk in English" (vs. detected from script)
 
     def has(self, *names: str) -> bool:
         return any(n in self.intents for n in names)
@@ -199,7 +202,7 @@ def _strip_non_quantities(t: str) -> str:
     """Remove numbers that are never order quantities: percentages, rupee amounts, clock times."""
     t = re.sub(r"\d+\s*%", " ", t)
     t = re.sub(r"(?:₹|rs\.?|inr)\s*\d+|\d+\s*(?:rupaye|rupees|rupay|rs|₹|mein|me\b|ka rate|ke rate)", " ", t)
-    t = re.sub(r"\d{1,2}:\d{2}|\d{1,2}\s*(?:baje|bje|o'clock|pm|am|बजे)", " ", t)
+    t = re.sub(r"\d{1,2}:\d{2}|\d{1,2}\s*(?:baje|bje|o'clock|pm|am|बजे|manikku|mani|gantalaki|gantaku|ganta|gantege|vajta|vaajta|vaage|vage|tay|bojat)", " ", t)
     t = re.sub(r"\d+\s*(?:din|days?|ghante|hours?)", " ", t)
     t = re.sub(r"(?:\d+|ek|one)\s+(?:ke saath|ke sath|par|pe|with)\s+(?:\d+|ek|one)\b(?:\s+free)?", " ", t)
     t = re.sub(r"(?:\d+|ek|do|teen|char|paanch|das|one|two|five|ten)\s+(?:minute|minutes|min|mins|mint|second|seconds|"
@@ -244,14 +247,17 @@ def parse_time(t: str) -> str | None:
         h, mi = int(m.group(1)), int(m.group(2))
     else:
         words = "|".join(sorted((re.escape(w) for w in NUMBER_WORDS if NUMBER_WORDS[w] <= 12), key=len, reverse=True))
-        m = re.search(rf"(?:(saade|sade)\s+)?(\d{{1,2}}|{words})\s*(?:baje|bje|o'clock|pm|am|बजे|\s+ke\s+baad|\s+ke\s+bad)",
+        m = re.search(rf"(?:(saade|sade)\s+)?(\d{{1,2}}|{words})\s*(?:baje|bje|o'clock|pm|am|बजे|manikku|mani|gantalaki|gantaku|ganta|gantege|vajta|vaajta|vaage|vage|tay|bojat|\s+ke\s+baad|\s+ke\s+bad)",
                       t) or re.search(rf"(?:after|around|at|by)\s+(\d{{1,2}}|{words})\b", t)
         if not m:
             m2 = re.search(r"(?:subah|morning|dopahar|afternoon|shaam|sham|evening)\s+(\d{1,2})\b", t)
             if not m2:
                 # a part of the day with no hour: the start of the matching calling window
-                for words_, hhmm in ((["subah", "morning", "सुबह"], "10:00"), (["dopahar", "afternoon", "दोपहर"], "12:00"),
-                                     (["shaam", "sham", "evening", "शाम"], "17:00")):
+                for words_, hhmm in ((["subah", "morning", "सुबह", "kaalai", "kalai", "podduna", "beligge", "raavile", "ravile", "sakali", "savare", "sokal", "sokale", "sakala",
+                    "puwa"], "10:00"),
+                                     (["dopahar", "afternoon", "दोपहर", "madhyanam", "madhyahna"], "12:00"),
+                                     (["shaam", "sham", "evening", "शाम", "saayangalam", "sayangalam", "saayantram", "sayantram", "sanje", "vaikunneram", "vaikittu", "sandhyakali",
+                    "sandhyakal", "saanje", "sandhya", "bikel", "bikele", "godhuli", "sandhiya", "iravu", "raatri", "ratri"], "17:00")):
                     if has_any(t, words_):
                         return hhmm
                 return None
@@ -263,8 +269,10 @@ def parse_time(t: str) -> str | None:
             mi = 30 if len(g) == 2 and g[0] else 0
     if h is None or h > 23 or mi > 59:
         return None
-    pm = has_any(t, ["pm", "shaam", "sham", "evening", "raat", "night", "शाम"])
-    am = has_any(t, ["am", "subah", "morning", "सुबह"])
+    pm = has_any(t, ["pm", "shaam", "sham", "evening", "raat", "night", "शाम", "saayangalam", "sayangalam", "saayantram", "sayantram", "sanje", "vaikunneram", "vaikittu", "sandhyakali",
+                    "sandhyakal", "saanje", "sandhya", "bikel", "bikele", "godhuli", "sandhiya", "iravu", "raatri", "ratri"])
+    am = has_any(t, ["am", "subah", "morning", "सुबह", "kaalai", "kalai", "podduna", "beligge", "raavile", "ravile", "sakali", "savare", "sokal", "sokale", "sakala",
+                    "puwa"])
     noon = has_any(t, ["dopahar", "afternoon", "दोपहर"])
     if h < 12 and (pm or (noon and h <= 6)):
         h += 12
@@ -391,7 +399,8 @@ def analyse(text: str, language: str = "Hindi", today: Date | None = None, cart_
         i.add("OUT_OF_SCOPE")
     elif a.products and (has_any(t, PRODUCT_INFO) or "?" in text) and not has_any(t, ORDER_VERBS):
         i.add("PRODUCT_QUESTION")
-    a.language = detect_language_request(t, language) or detect_script(text, language)
+    requested = detect_language_request(t, language)
+    a.language, a.language_explicit = requested or detect_script(text, language), bool(requested)
     if a.language:
         i.add("LANGUAGE")
 
@@ -411,7 +420,9 @@ def analyse(text: str, language: str = "Hindi", today: Date | None = None, cart_
         i.add("ITEM")
     words = re.findall(r"[a-z']+", t)
     a.indic = any(w in INDIC_WORDS for w in words) or any(ord(c) > 0x024F for c in text)
-    a.english = len([w for w in words if w in ENGLISH_WORDS]) >= 2 and not a.indic
+    n_en = len([w for w in words if w in ENGLISH_WORDS])
+    a.english = n_en >= 2 and not a.indic
+    a.clearly_english = n_en >= 4 and not a.indic     # one long English sentence is enough to mirror
     if cart_skus and has_any(t, REMOVE) and a.products:
         i.add("REMOVE")
     if cart_skus and re.search(r"\d+\s*(?:nahi|nahin|not|no)\b|(?:nahi|nahin|not)\s*,?\s*\d+|instead|badal|change|make it",

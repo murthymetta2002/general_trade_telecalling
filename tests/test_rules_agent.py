@@ -298,3 +298,23 @@ def test_a_retailer_who_just_speaks_english_gets_english(db_path, tmp_path):
     assert s.language == "English" and replies[-1].startswith("Order confirmed")
     s, _ = _call(db_path, tmp_path, ["Haan ji, main hi hoon", "Yes", "Parachute 500 ml ke 10 bhej do"])
     assert s.language == "Hindi"                 # Hinglish with one English word is not a switch
+
+
+def test_english_exceptions_are_understood_and_answered_in_english(db_path, tmp_path):
+    s, replies = _call(db_path, tmp_path, ["Yes speaking", "Last order was wrong, I got 8 instead of 12 Parachute"])
+    assert s.language == "English" and s.store.list_events(type="COMPLAINT") and "complaint" in replies[-1]
+    s, replies = _call(db_path, tmp_path, ["Yes", "I want to talk to a human", "Tomorrow 5 pm"])
+    cb = s.store.list_events(type="CALLBACK")[0].payload
+    assert (cb["date"], cb["time"]) == ("2026-11-21", "17:00") and replies[-1].startswith("Okay, we will call")
+    s, replies = _call(db_path, tmp_path, ["Yes speaking", "Okay go ahead"])
+    assert "How much stock" in replies[-1]          # the yes is acted on, not swallowed by the language switch
+
+
+def test_callback_time_in_tamil(db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["Aam", "Aprom call pannunga, saayangalam 6 manikku"], rid="R010")
+    assert [e.payload["time"] for e in s.store.list_events(type="CALLBACK")] == ["18:00"] and not s.cart.lines
+
+
+def test_bare_product_name_asks_for_the_quantity(db_path, tmp_path):
+    s, replies = _call(db_path, tmp_path, ["Haan", "Haan", "Parachute 500 ml"])
+    assert "kitne" in replies[-1] and not s.cart.lines
