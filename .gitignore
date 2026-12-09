@@ -6,6 +6,10 @@ __pycache__/
 venv/
 *.db
 *.sqlite
-recordings/
+/recordings/
 .pytest_cache/
 node_modules/
+!.env.example
+/orders/
+/logs/
+/runs/

@@ -1,0 +1,217 @@
+"""Text-mode call simulator (#30).
+
+Runs a full call between the agent and a simulated retailer and returns the FINAL STATE that scenario checks
+are judged on (order JSON, events, transcript, tool errors), never the wording alone (D-15).
+
+Retailer modes:
+  scripted: fixed retailer turns from the scenario card (deterministic apart from the agent's LLM)
+  persona : an LLM plays the retailer from the scenario card (goal, language, twist)
+
+  python -m gtt.eval.run --scenario CS01 [--mode scripted|persona] [--db PATH]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from gtt import config
+from gtt.agent.llm import LLMProvider, get_provider
+from gtt.agent.orchestrator import Agent
+from gtt.agent.session import CallSession
+from gtt.data.repo import Repo
+from gtt.eval.guards import check_agent_text
+
+
+@dataclass
+class Scenario:
+    id: str
+    name: str
+    retailer_id: str
+    turns: list[str]                       # scripted retailer turns, in order
+    persona: str = ""                      # instructions for an LLM-played retailer
+    checks: list[Callable[["FinalState"], str | None]] = field(default_factory=list)
+    allow_competitor_mention: bool = False
+    max_turns: int = 14
+
+
+@dataclass
+class FinalState:
+    scenario_id: str
+    call_id: str
+    retailer_id: str
+    outcome: str | None
+    order: dict | None
+    events: list[dict]
+    turns: list[tuple[str, str]]
+    log: list[dict]
+    tool_errors: list[dict]
+    guard_violations: list[dict]
+    language_switches: list[dict]
+    usage: dict
+    failures: list[str] = field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        return not self.failures
+
+    def event_types(self) -> list[str]:
+        return [e["type"] for e in self.events]
+
+    def tool_calls(self, name: str | None = None) -> list[dict]:
+        return [e for e in self.log if e["kind"] == "tool" and (name is None or e["name"] == name)]
+
+    def agent_text(self) -> str:
+        return " ".join(t for r, t in self.turns if r == "agent")
+
+
+class PersonaRetailer:
+    """LLM-played retailer (needs a live provider)."""
+
+    def __init__(self, provider: LLMProvider, scenario: Scenario, retailer_name: str, language: str):
+        self.llm, self.msgs = provider, []
+        self.system = (f"You are role-playing the owner of '{retailer_name}', a small Indian shop, answering a phone "
+                       f"call from a Marico sales agent. Speak naturally and briefly ({language} or Hinglish), one "
+                       f"or two sentences. Scenario: {scenario.persona} Reply only with what you say aloud. "
+                       "When the call is clearly over, reply exactly: <END>")
+
+    def reply(self, agent_text: str) -> str | None:
+        self.msgs.append({"role": "user", "text": agent_text})
+        r = self.llm.generate(self.system, self.msgs, [])
+        self.msgs.append({"role": "assistant", "text": r.text})
+        return None if "<END>" in r.text else r.text
+
+
+def run_scenario(sc: Scenario, provider: LLMProvider, db_path: Path | str | None = None, mode: str = "scripted",
+                 retailer_provider: LLMProvider | None = None, log_dir: Path | None = None) -> FinalState:
+    tmp = Path(tempfile.mkdtemp(prefix="gtt-eval-"))
+    db = tmp / "eval.db"
+    shutil.copy(db_path or config.DB_PATH, db)  # every run starts from clean reference data
+    s = CallSession(sc.retailer_id, db_path=db, log_dir=log_dir, export_dir=None)
+    agent = Agent(s, provider)
+    agent_line = agent.start()
+    persona = PersonaRetailer(retailer_provider or provider, sc, s.retailer.retailer_name, s.language) \
+        if mode == "persona" else None
+    turns = iter(sc.turns)
+    for _ in range(sc.max_turns):
+        if s.ended:
+            break
+        user = persona.reply(agent_line) if persona else next(turns, None)
+        if user is None:
+            break
+        agent_line = agent.respond(user)
+    if not s.ended:
+        from gtt.agent.tools import end_call
+        end_call(s, "SIMULATION_END")
+    repo = Repo(conn=s.conn)
+    extra = set()
+    if s.order:
+        extra |= {s.order.order_value_inr} | {l.line_value_inr for l in s.order.lines}
+    extra |= {e["result"]["cart"]["order_value_inr"] for e in s.transcript
+              if e["kind"] == "tool" and isinstance(e.get("result"), dict) and "cart" in e["result"]}
+    violations = [v for _, t in s.turns() if _ == "agent"
+                  for v in check_agent_text(t, repo, extra, sc.allow_competitor_mention)]
+    fs = FinalState(
+        scenario_id=sc.id, call_id=s.call_id, retailer_id=sc.retailer_id, outcome=s.outcome,
+        order=s.order.model_dump() if s.order else None,
+        events=[e.model_dump() for e in s.store.list_events(call_id=s.call_id)]
+        + [e.model_dump() for e in s.store.list_events(retailer_id=sc.retailer_id) if e.call_id is None],
+        turns=s.turns(), log=s.transcript,
+        tool_errors=[{"name": e["name"], "error": e["result"].get("error")} for e in s.transcript
+                     if e["kind"] == "tool" and not e["result"].get("ok")],
+        guard_violations=violations,
+        language_switches=[e for e in s.transcript if e["kind"] == "language_switch"], usage=dict(s.usage))
+    for check in sc.checks:
+        try:
+            msg = check(fs)
+        except Exception as e:  # a crashing check is a failed check, never a crashed suite
+            msg = f"check error: {type(e).__name__}: {e}"
+        if msg:
+            fs.failures.append(msg)
+    if violations:
+        fs.failures.append(f"guard violations: {violations}")
+    hard = [e for e in fs.tool_errors if e["error"] in ("UNKNOWN_TOOL", "BAD_ARGUMENTS")]
+    if hard:
+        fs.failures.append(f"malformed tool calls: {hard}")
+    return fs
+
+
+def main() -> None:
+    from gtt.eval.scenarios import SCENARIOS
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--scenario", required=True, help="Scenario id, e.g. CS01 or SS4, or 'all'")
+    ap.add_argument("--mode", default="scripted", choices=["scripted", "persona"])
+    ap.add_argument("--db", default=None)
+    ap.add_argument("--out", type=Path, default=None,
+                    help="run directory for call logs + results.json (default for 'all': runs/<timestamp>)")
+    ap.add_argument("--report", action="store_true",
+                    help="write scenario results and metrics into docs/eval_report.md")
+    a = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+    ids = list(SCENARIOS) if a.scenario == "all" else [a.scenario]
+    out = a.out or (config.ROOT / "runs" / time.strftime("%Y%m%d-%H%M%S") if a.scenario == "all" else None)
+    log_dir = out / "logs" if out else None
+    provider = get_provider()
+    results = []
+    for sid in ids:
+        fs = run_scenario(SCENARIOS[sid], provider, a.db, a.mode, log_dir=log_dir)
+        results.append({"id": sid, "name": SCENARIOS[sid].name, "mode": a.mode, "passed": fs.passed,
+                        "outcome": fs.outcome, "call_id": fs.call_id, "failures": fs.failures})
+        print(f"\n=== {sid} {SCENARIOS[sid].name}: {'PASS' if fs.passed else 'FAIL'} (outcome {fs.outcome})")
+        for role, text in fs.turns:
+            print(f"  {role.upper():8s} {text}")
+        if fs.order:
+            print("  ORDER", json.dumps({k: fs.order[k] for k in ("order_id", "order_value_inr")},
+                                        ensure_ascii=False), [(l["sku_id"], l["quantity_units"]) for l in fs.order["lines"]])
+        print("  EVENTS", fs.event_types())
+        for f in fs.failures:
+            print("  FAIL:", f)
+    passed = sum(r["passed"] for r in results)
+    print(f"\n{passed}/{len(results)} scenarios passed")
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"results and call logs in {out}")
+    if a.report:
+        write_eval_report(results, log_dir, provider, label=_label(out),
+                          db_path=a.db)
+
+
+def _label(out: Path | None) -> str:
+    """Report label for an output dir: repo-relative when inside the repo, else as given (never raises)."""
+    if not out:
+        return "run"
+    try:
+        return str(out.resolve().relative_to(config.ROOT.resolve()))
+    except ValueError:
+        return str(out)
+
+
+def results_table(results: list[dict], provider_label: str) -> str:
+    passed = sum(r["passed"] for r in results)
+    lines = [f"**{passed}/{len(results)} passed** ({provider_label}, mode {results[0]['mode'] if results else '-'})", "",
+             "| Scenario | Name | Result | Outcome | Failure |", "|---|---|---|---|---|"]
+    for r in results:
+        why = "; ".join(r["failures"]).replace("|", "/")[:160]
+        lines.append(f"| {r['id']} | {r['name']} | {'✅ PASS' if r['passed'] else '❌ FAIL'} | {r['outcome'] or ''} | {why} |")
+    return "\n".join(lines)
+
+
+def write_eval_report(results: list[dict], log_dir: Path | None, provider, label: str,
+                      db_path: Path | str | None = None) -> None:
+    from gtt.eval import metrics
+    metrics.write_section("scenarios", results_table(results, f"{provider.name} / {provider.model}"))
+    if log_dir:
+        agg = metrics.aggregate(metrics.collect(log_dir, db_path))
+        metrics.write_report(metrics.render(agg, f"{len(results)} scenario calls in {label}"))
+    print(f"report updated: {metrics.REPORT}")
+
+
+if __name__ == "__main__":
+    main()

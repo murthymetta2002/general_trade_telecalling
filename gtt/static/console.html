@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GT Telecalling Console</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --ink:#1d2430; --muted:#667085; --line:#e3e6eb; --accent:#1f6feb;
+          --ok:#1a7f37; --warn:#9a6700; --bad:#cf222e; --agent:#eef4ff; --retailer:#f3f4f6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+  header { display:flex; align-items:center; gap:16px; padding:8px 16px; background:#101828; color:#fff; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .sub { color:#98a2b3; font-size:12px; }
+  header .status { margin-left:auto; font-size:12px; }
+  main { display:grid; grid-template-columns: 340px 1fr 360px; grid-template-rows: minmax(0,1fr) 210px;
+         gap:10px; padding:10px; height: calc(100vh - 44px); }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; display:flex;
+            flex-direction:column; min-height:0; }
+  section > h2 { font-size:13px; margin:0; padding:8px 12px; border-bottom:1px solid var(--line);
+                 display:flex; align-items:center; gap:8px; }
+  .body { padding:8px 12px; overflow:auto; flex:1; min-height:0; }
+  #queue { grid-row: 1 / 3; }
+  #bottom { grid-column: 2 / 4; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; position:sticky; top:0; background:var(--panel); }
+  .tag { display:inline-block; font-size:10px; padding:1px 5px; border-radius:4px; background:#eef1f5; color:#344054; margin:1px; }
+  .tag.ok { background:#dafbe1; color:var(--ok); } .tag.warn { background:#fff8c5; color:var(--warn); }
+  .tag.bad { background:#ffebe9; color:var(--bad); }
+  button { font:inherit; font-size:12px; padding:4px 10px; border-radius:6px; border:1px solid var(--line);
+           background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=text], input[type=time] { font:inherit; font-size:12px; padding:4px 6px; border:1px solid var(--line); border-radius:6px; }
+  .controls { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); font-size:12px; }
+  #presets { padding:8px 12px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+  #presets .lbl { font-size:11px; color:var(--muted); width:100%; }
+  #presets button.ready { border-color:#4ac26b; } #presets button.notready { border-color:var(--bad); color:var(--bad); }
+  #card { display:none; max-height:150px; overflow:auto; padding:8px 12px; border-bottom:1px solid var(--line); background:#fffdf5; font-size:12px; }
+  #card ol { margin:4px 0 0 18px; padding:0; } #card li { cursor:pointer; margin:2px 0; } #card li:hover { text-decoration:underline; }
+  #card li.used { color:var(--muted); text-decoration:line-through; }
+  #transcript .msg { margin:6px 0; padding:6px 10px; border-radius:8px; max-width:85%; white-space:pre-wrap; }
+  #transcript .agent { background:var(--agent); }
+  #transcript .retailer { background:var(--retailer); margin-left:auto; }
+  #transcript .who { font-size:10px; color:var(--muted); }
+  #say { display:flex; gap:6px; padding:8px 12px; border-top:1px solid var(--line); align-items:center; }
+  #say input[type=text] { flex:1; font-size:14px; padding:8px; }
+  .kv { display:grid; grid-template-columns: 110px 1fr; gap:2px 8px; font-size:12px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  .kv div:nth-child(even) { white-space:pre-line; }
+  .muted { color:var(--muted); }
+  .tabs button.active { background:#101828; color:#fff; }
+  pre { font-size:11px; background:#f6f8fa; padding:8px; border-radius:6px; overflow:auto; margin:4px 0; }
+  .flash { animation: flash 1s ease-out; }
+  @keyframes flash { from { background:#fff8c5; } to { background:transparent; } }
+  #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#101828; color:#fff;
+           padding:8px 14px; border-radius:8px; font-size:13px; display:none; max-width:80vw; }
+  tr.sel { background:#eef4ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>General Trade Telecalling Console</h1>
+  <span class="sub">Synthetic data · calls simulated · business date <b id="bizdate">2026-11-20</b></span>
+  <span class="status" id="wsstatus">connecting…</span>
+</header>
+<main>
+  <section id="queue">
+    <h2>Today's call queue <span class="muted" id="qcount"></span></h2>
+    <div class="controls">
+      <label>Clock <input type="time" id="clock" title="Simulated time used for the calling-window check"></label>
+      <label><input type="checkbox" id="noanswer"> No answer</label>
+      <input type="text" id="override" placeholder="Override reason (outside window)" style="flex:1;min-width:140px">
+    </div>
+    <div class="controls">
+      <input type="text" id="contact" placeholder="Contact ID e.g. TEST-0003" style="flex:1">
+      <button onclick="dial(document.getElementById('contact').value.trim())">Dial</button>
+    </div>
+    <div id="presets"></div>
+    <div class="body"><table><thead><tr><th>#</th><th>Retailer · window · why</th><th></th></tr></thead>
+      <tbody id="plan"></tbody></table></div>
+  </section>
+
+  <section id="call">
+    <h2>Live call <span id="callhead" class="muted">none</span>
+      <span style="margin-left:auto"><select id="callpick" onchange="selectCall(this.value)"></select></span></h2>
+    <div id="card"></div>
+    <div class="body" id="transcript"><p class="muted">Dial a retailer from the queue. You type the retailer's side; the agent replies.</p></div>
+    <div id="say">
+      <label class="muted" title="Simulate low STT confidence for this turn"><input type="checkbox" id="unclear"> unclear audio</label>
+      <input type="text" id="saytext" placeholder="Retailer says…" onkeydown="if(event.key==='Enter')sendSay()" disabled>
+      <button class="primary" id="saybtn" onclick="sendSay()" disabled>Send</button>
+      <button id="hangbtn" onclick="hangup()" disabled>Hang up</button>
+    </div>
+  </section>
+
+  <section id="side">
+    <h2>Cart <span id="cartmeta" class="muted"></span></h2>
+    <div class="body">
+      <table><thead><tr><th>Item</th><th>Qty</th><th>₹</th></tr></thead><tbody id="cart"></tbody></table>
+      <p id="carttotal" class="muted"></p>
+      <h3 style="font-size:12px;margin:12px 0 4px">Retailer brief <span id="briefview" class="tag"></span></h3>
+      <div id="brief" class="kv"></div>
+      <h3 style="font-size:12px;margin:12px 0 4px">Tool calls</h3>
+      <div id="tools"></div>
+    </div>
+  </section>
+
+  <section id="bottom">
+    <h2 class="tabs"><button class="active" id="tab-events" onclick="tab('events')">Events</button>
+      <button id="tab-orders" onclick="tab('orders')">Orders</button>
+      <button id="tab-dials" onclick="tab('dials')">Dial log</button></h2>
+    <div class="body" id="pane"></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = { calls: [], call: null, events: [], orders: [] }, current = null, ws = null, activeTab = 'events', plan = [];
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(msg, ms = 4000) { const t = $('toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms); }
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+}
+
+// ---------------------------------------------------------------- queue
+async function loadPlan() {
+  plan = await api('/plan');
+  $('qcount').textContent = `(${plan.length})`;
+  $('plan').innerHTML = plan.map(p => `<tr>
+    <td class="muted">${p.rank}</td>
+    <td><b>${esc(p.retailer_name)}</b> <span class="muted">${p.retailer_id} · ${esc(p.language)}</span><br>
+      <span class="muted">${p.window} · due ${p.due_ratio.toFixed(2)}</span>
+      ${p.callback_time ? `<span class="tag warn">callback ${p.callback_time}</span>` : ''}<br>
+      ${p.reason_codes.map(c => `<span class="tag">${c}</span>`).join('')}</td>
+    <td><button onclick="dialRetailer('${p.contact_id}','${p.window}')">Dial</button></td></tr>`).join('');
+}
+function dialRetailer(contact, window) {
+  if (!$('clock').value) $('clock').value = window.slice(0, 5);
+  dial(contact);
+}
+async function dial(contact) {
+  if (!contact) return toast('Enter a contact ID');
+  const at = $('clock').value || '15:00';
+  toast(`Dialling ${contact} at ${at}…`, 60000);
+  try {
+    const r = await api('/calls', { method: 'POST', body: JSON.stringify({
+      contact_id: contact, at, override_reason: $('override').value || null,
+      simulate: $('noanswer').checked ? 'no_answer' : 'answer' }) });
+    toast(`${r.dial.status} · ${r.dial.code}: ${r.dial.message}`, 6000);
+    if (r.call) selectCall(r.call.call_id);
+    loadPlan(); if (activeTab === 'dials') renderPane();
+  } catch (e) { toast('Dial failed: ' + e.message, 8000); }
+}
+
+// ---------------------------------------------------------------- live call
+function selectCall(id) { current = id; connect(); }
+async function sendSay() {
+  const text = $('saytext').value.trim();
+  if (!text || !current) return;
+  $('saytext').value = ''; $('saytext').disabled = $('saybtn').disabled = true;
+  try {
+    await api(`/calls/${current}/say`, { method: 'POST', body: JSON.stringify({
+      text, asr_confidence: $('unclear').checked ? 0.3 : null }) });
+    $('unclear').checked = false;
+  } catch (e) { toast(e.message); }
+  finally { $('saytext').disabled = $('saybtn').disabled = false; $('saytext').focus(); }
+}
+async function hangup() { if (current) await api(`/calls/${current}/hangup`, { method: 'POST' }).catch(e => toast(e.message)); }
+
+function renderCall() {
+  const c = state.call;
+  $('callpick').innerHTML = '<option value="">calls…</option>' + state.calls.map(x =>
+    `<option value="${x.call_id}" ${x.call_id === current ? 'selected' : ''}>${esc(x.retailer_name)} · ${x.ended ? (x.outcome || 'ended') : 'live'}</option>`).join('');
+  const live = c && !c.ended;
+  $('saytext').disabled = $('saybtn').disabled = $('hangbtn').disabled = !live || c.busy;
+  if (!c) return;
+  $('callhead').innerHTML = `${esc(c.retailer_name)} · ${esc(c.language)} · ${c.ended ? `<span class="tag">${c.outcome || 'ENDED'}</span>`
+    : c.busy ? '<span class="tag warn">agent thinking…</span>' : '<span class="tag ok">live</span>'}
+    ${c.identity_verified ? '<span class="tag ok">identity verified</span>' : '<span class="tag">identity not verified</span>'}`;
+  const tr = $('transcript');
+  const atBottom = tr.scrollHeight - tr.scrollTop - tr.clientHeight < 40;
+  tr.innerHTML = c.transcript.map(t => `<div class="msg ${t.role}"><div class="who">${t.role === 'agent' ? 'AGENT' : 'RETAILER'}${
+    t.asr_confidence != null ? ` · ASR ${t.asr_confidence}` : ''}</div>${esc(t.text)}</div>`).join('');
+  if (atBottom) tr.scrollTop = tr.scrollHeight;
+  // cart
+  const cart = c.cart;
+  const prev = renderCall._cart || '';
+  const sig = JSON.stringify(cart);
+  $('cartmeta').innerHTML = `<span class="tag ${cart.status === 'CONFIRMED' ? 'ok' : cart.status === 'CANCELLED' ? 'bad' : ''}">${cart.status}</span> v${cart.version}`;
+  $('cart').innerHTML = cart.lines.map(l => `<tr><td>${esc(l.product)}</td><td>${l.qty} ${esc(l.unit)}</td><td>${l.line_value_inr.toLocaleString('en-IN')}</td></tr>`).join('')
+    || '<tr><td colspan="3" class="muted">empty</td></tr>';
+  $('carttotal').textContent = cart.lines.length ? `Total ₹${cart.order_value_inr.toLocaleString('en-IN')}` : '';
+  if (sig !== prev) { $('cart').classList.remove('flash'); void $('cart').offsetWidth; $('cart').classList.add('flash'); }
+  renderCall._cart = sig;
+  // brief
+  const b = c.brief;
+  $('briefview').textContent = b.view;
+  const rows = [['Retailer', `${b.retailer_name} (${b.retailer_id})`], ['Language', b.language], ['Address as', b.address_as]];
+  if (b.view === 'full') {
+    rows.push(['City', b.city], ['Typical order', b.typical_order_value_inr && '₹' + b.typical_order_value_inr.toLocaleString('en-IN')],
+      ['Cycle', b.purchase_frequency_days && b.purchase_frequency_days + ' days'],
+      ['Due items', (b.due_items || []).map(d => `${d.product}: suggest ${d.suggested_qty} (last ${d.last_qty})${d.capped_by_stock ? ' [stock cap]' : ''}`).join('\n')],
+      ['Unavailable', (b.unavailable_usual_items || []).map(d => d.alternative ? `${d.product} → ${d.alternative}` : d.product).join('\n')],
+      ['Cross-sell', b.cross_sell_after_core_order && `${b.cross_sell_after_core_order.display_name} (${b.cross_sell_after_core_order.pitch}, ${b.cross_sell_after_core_order.suggested_qty})`],
+      ['Open issues', (b.open_issues || []).map(i => i.summary || i.type).join('; ')]);
+  }
+  $('brief').innerHTML = rows.filter(r => r[1]).map(r => `<div>${r[0]}</div><div>${esc(r[1])}</div>`).join('');
+  $('tools').innerHTML = c.tools.slice().reverse().map(t => `<span class="tag ${t.ok ? 'ok' : 'warn'}">${t.name}${t.error ? ': ' + t.error : ''}</span>`).join(' ');
+}
+
+// ---------------------------------------------------------------- events / orders / dial log
+function tab(name) { activeTab = name; document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.id === 'tab-' + name)); renderPane(); }
+function download(order) {
+  const blob = new Blob([JSON.stringify(order, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = order.order_id + '.json'; a.click();
+}
+async function renderPane() {
+  const p = $('pane');
+  if (activeTab === 'events') {
+    p.innerHTML = `<table><thead><tr><th>Time</th><th>Type</th><th>Priority</th><th>Retailer</th><th>Summary</th><th>Status</th></tr></thead><tbody>${
+      state.events.slice().reverse().map(e => `<tr><td>${e.created_at.slice(11, 19)}</td><td><span class="tag ${e.priority === 'HIGH' ? 'bad' : e.priority === 'MEDIUM' ? 'warn' : ''}">${e.type}</span></td>
+        <td>${e.priority}</td><td>${e.retailer_id}</td><td>${esc(e.summary)}</td><td>${e.status}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No events yet</td></tr>'}</tbody></table>`;
+  } else if (activeTab === 'orders') {
+    p.innerHTML = state.orders.slice().reverse().map((o, i) => `<details ${i === 0 ? 'open' : ''}><summary><b>${o.order_id}</b> · ${o.retailer_id} · ${o.lines.length} lines · ₹${o.order_value_inr.toLocaleString('en-IN')}
+      · <span class="tag ok">${o.confirmation_status}</span> “${esc(o.confirmation_evidence)}”
+      <button onclick='download(${JSON.stringify(o).replace(/'/g, "&#39;")})'>Download JSON</button></summary><pre>${esc(JSON.stringify(o, null, 2))}</pre></details>`).join('')
+      || '<p class="muted">No confirmed orders yet</p>';
+  } else {
+    const rows = await api('/dial/log?limit=50').catch(() => []);
+    p.innerHTML = `<table><thead><tr><th>Time</th><th>Contact</th><th>Retailer</th><th>Status</th><th>Code</th><th>Override reason</th></tr></thead><tbody>${
+      rows.map(r => `<tr><td>${r.at_time}</td><td>${r.contact_id}</td><td>${r.retailer_id || ''}</td><td>${r.status}</td><td><span class="tag">${r.code}</span></td><td>${esc(r.override_reason || '')}</td></tr>`).join('')}</tbody></table>`;
+  }
+}
+
+// ---------------------------------------------------------------- surprise presets (#40)
+let presets = [];
+async function loadPresets() {
+  presets = await api('/presets');
+  $('presets').innerHTML = '<span class="lbl">Surprise scenario presets (click to dial with a script card)</span>' +
+    presets.map(p => `<button class="${p.ready ? 'ready' : 'notready'}" title="${esc(p.title)} -> ${esc(p.retailer_name)} (${p.language}), dial ${p.dial_at}&#10;${
+      p.checks.map(c => (c.ok ? 'OK  ' : 'BAD ') + esc(c.detail)).join('&#10;')}" onclick="runPreset('${p.id}')">${p.id}</button>`).join('');
+}
+async function runPreset(id) {
+  const p = presets.find(x => x.id === id);
+  if (!p.ready && !confirm(`${p.id} pre-checks failed: ` + p.checks.filter(c => !c.ok).map(c => c.detail).join('; ') + '. Dial anyway?')) return;
+  $('clock').value = p.dial_at; $('override').value = ''; $('noanswer').checked = false;
+  showCard(p);
+  const t0 = performance.now();
+  await dial(p.contact_id);
+  toast(`${p.id} call opened in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+}
+function showCard(p) {
+  const c = $('card');
+  c.style.display = 'block';
+  c.innerHTML = `<b>${p.id} · ${esc(p.title)}</b> <span class="muted">(${esc(p.retailer_name)}, ${esc(p.language)}; offline test ${p.scenario})</span>
+    <button style="float:right" onclick="$('card').style.display='none'">hide</button>
+    <div class="muted">Shows: ${esc(p.shows)}</div>
+    <ol>${p.card.map(l => `<li onclick="useLine(this)">${esc(l)}</li>`).join('')}</ol>`;
+}
+function useLine(li) { $('saytext').value = li.textContent; li.classList.add('used'); $('saytext').focus(); }
+
+// ---------------------------------------------------------------- websocket
+function connect() {
+  if (ws) { ws.onclose = null; ws.close(); }
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws${current ? '?call_id=' + current : ''}`);
+  ws.onopen = () => $('wsstatus').textContent = '● live';
+  ws.onclose = () => { $('wsstatus').textContent = 'reconnecting…'; setTimeout(connect, 1000); };
+  ws.onmessage = ev => {
+    const prevEvents = state.events.length, prevOrders = state.orders.length;
+    state = JSON.parse(ev.data);
+    renderCall();
+    if (activeTab !== 'dials' || state.events.length !== prevEvents) renderPane();
+    if (state.orders.length > prevOrders && prevOrders >= 0 && state.call?.order) toast(`Order ${state.call.order.order_id} confirmed`);
+  };
+}
+current = new URLSearchParams(location.search).get('call');   // deep link: /console?call=CALL-...
+loadPlan().catch(e => toast('Could not load plan: ' + e.message));
+loadPresets().then(() => {   // /console?preset=SS5 shows that card without dialling (rehearsal)
+  const p = presets.find(x => x.id === new URLSearchParams(location.search).get('preset'));
+  if (p) showCard(p);
+}).catch(e => toast('Could not load presets: ' + e.message));
+connect();
+</script>
+</body>
+</html>

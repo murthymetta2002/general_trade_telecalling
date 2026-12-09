@@ -1,0 +1,273 @@
+import json
+import shutil
+import threading
+
+import pytest
+
+from gtt.agent.llm import LLMError, LLMResponse, ScriptedProvider, ToolCall, with_retries
+from gtt.agent.orchestrator import Agent
+from gtt.agent.session import CallSession
+from gtt.agent.tools import TOOLS, run_tool, tool_schemas
+
+
+@pytest.fixture()
+def dbcopy(db_path, tmp_path):
+    p = tmp_path / "agent.db"
+    shutil.copy(db_path, p)
+    return p
+
+
+def make_session(dbcopy, tmp_path, rid="R003"):
+    return CallSession(rid, db_path=dbcopy, log_dir=tmp_path / "logs", export_dir=tmp_path / "orders")
+
+
+def T(name, **args):
+    return LLMResponse(tool_calls=[ToolCall(name=name, args=args, id=name)])
+
+
+def say(text):
+    return LLMResponse(text=text)
+
+
+def test_full_order_with_quantity_change(dbcopy, tmp_path):  # CS01 + CS04 through the orchestrator
+    s = make_session(dbcopy, tmp_path)
+    llm = ScriptedProvider([
+        say("Namaste Friends Provisions ji! Main Marico se bol raha hoon. Kya main dukaan ke maalik se baat kar raha hoon?"),
+        T("verify_identity", is_retailer=True, note="owner"), say("Dhanyavaad! Kya do minute baat kar sakte hain?"),
+        T("note_shelf_stock", product="Parachute 500 ml", level="out"), T("get_recommendations"),
+        say("Pichhli baar aapne Parachute 500 ml ke 6 liye the. Kitne bhej doon?"),
+        T("add_item", product="Parachute 500 ml", quantity="pandrah"), say("Parachute 500 ml ke 15, theek hai."),
+        T("update_item", product="Parachute 500 ml", quantity=20), T("get_cross_sell"),
+        say("20 kar diya. Saffola oats bhi chahiye?"),
+        T("read_back_order"), say("Parachute 500 ml ke 20, kul 3520 rupaye. Confirm kar doon?"),
+        T("confirm_order", retailer_words="haan confirm kar dijiye"), T("end_call", outcome="ORDER_PLACED"),
+        say("Dhanyavaad! Aapka order lag gaya hai."),
+    ])
+    a = Agent(s, llm)
+    assert "Marico" in a.start()
+    a.respond("haan ji, main hi hoon")
+    a.respond("haan bataiye, Parachute 500 ml khatam ho gaya hai")
+    a.respond("Parachute 500 ml ke pandrah de dijiye")
+    a.respond("nahi 15 nahi, 20 kar do")
+    a.respond("nahi, bas itna")
+    a.respond("haan confirm kar dijiye")
+    assert s.ended and s.outcome == "ORDER_PLACED"
+    assert s.order and s.order.lines[0].sku_id == "P001" and s.order.lines[0].quantity_units == 20
+    assert s.order.order_value_inr == 20 * 176
+    assert s.orders.get(s.order.order_id) is not None
+    log = (tmp_path / "logs" / f"{s.call_id}.jsonl").read_text(encoding="utf-8")
+    assert '"kind": "order_placed"' in log and "TEST-0003" not in log  # contact masked
+
+
+def guarded(dbcopy, tmp_path, verified=True, rid="R003"):
+    s = make_session(dbcopy, tmp_path, rid)
+    if verified:
+        run_tool(s, "verify_identity", {"is_retailer": True})
+    return s
+
+
+def test_identity_gate_and_public_context(dbcopy, tmp_path):  # CS15
+    s = guarded(dbcopy, tmp_path, verified=False)
+    assert run_tool(s, "get_recommendations", {})["error"] == "IDENTITY_NOT_VERIFIED"
+    assert run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "5"})["error"] == "IDENTITY_NOT_VERIFIED"
+    ctx = run_tool(s, "get_retailer_context", {})
+    assert ctx["view"] == "public" and "due_items" not in ctx["context"]
+    r = run_tool(s, "verify_identity", {"is_retailer": False, "note": "I am the neighbour"})
+    assert "Do not share" in r["message"] and s.store.list_events(type="WRONG_PERSON")
+
+
+def test_confirm_requires_read_back_and_quoted_yes(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    s.last_user_text = "haan theek hai"
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["error"] == "READ_BACK_REQUIRED"
+    run_tool(s, "read_back_order", {})
+    assert run_tool(s, "confirm_order", {"retailer_words": "yes please"})["error"] == "EXPLICIT_YES_REQUIRED"
+    s.last_user_text = "Haan, confirm kar dijiye!"   # same retailer turn as the read-back: does not count
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan confirm"})["error"] == "READ_BACK_REQUIRED"
+    s.retailer_turn += 1
+    s.last_user_text = "haan theek hai but nahi"
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["error"] == "EXPLICIT_YES_REQUIRED"
+    s.last_user_text = "nahi abhi confirm mat karo"
+    assert run_tool(s, "confirm_order", {"retailer_words": "confirm"})["error"] == "EXPLICIT_YES_REQUIRED"
+    s.last_user_text = "Haan, confirm kar dijiye!"
+    assert run_tool(s, "confirm_order", {"retailer_words": "kar dijiye"})["error"] == "EXPLICIT_YES_REQUIRED"  # no yes word
+    r = run_tool(s, "confirm_order", {"retailer_words": "haan confirm kar dijiye"})
+    assert r["ok"] and r["order_id"].startswith("ORD-")
+
+
+def test_stock_guardrails(dbcopy, tmp_path):  # CS03, CS13
+    s = guarded(dbcopy, tmp_path)
+    r = run_tool(s, "add_item", {"product": "Saffola Gold 5 litre wala", "quantity": "8"})
+    assert r["error"] == "EXCEEDS_STOCK" and r["available"] == 7
+    r = run_tool(s, "add_item", {"product": "Livon serum 100 ml", "quantity": "2"})
+    assert r["error"] == "OUT_OF_STOCK" and r["alternative_sku_id"] == "P013"
+    assert s.cart.lines == {}
+
+
+def test_boxes_then_repeated_failure_escalates(dbcopy, tmp_path):  # CS07 + escalation rule
+    s = guarded(dbcopy, tmp_path)
+    r1 = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10", "unit": "boxes"})
+    assert r1["error"] == "UNIT_NEEDS_CLARIFICATION" and s.cart.lines == {}
+    r2 = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "2", "unit": "peti"})
+    assert r2["error"] == "CLARIFICATION_FAILED" and s.store.list_events(type="ESCALATION")
+
+
+def test_large_quantity_needs_reconfirmation(dbcopy, tmp_path):  # CS18 heuristic
+    s = guarded(dbcopy, tmp_path)  # R003 last P001 = 6
+    r = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "100"})
+    assert r["error"] == "CONFIRM_LARGE_QUANTITY"
+    # same turn: the model cannot confirm on the retailer's behalf, flag or not
+    r = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "100", "confirm_large_quantity": True})
+    assert r["error"] == "CONFIRM_LARGE_QUANTITY" and s.cart.lines == {}
+    s.say("retailer", "Haan, 100 hi chahiye.")  # the retailer repeats it in a later turn
+    r = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "100"})
+    assert r["ok"] and s.cart.lines == {"P001": 100}
+
+
+def test_exception_tools_create_events(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    assert run_tool(s, "schedule_callback", {"reason": "busy", "time": "17:00", "retailer_busy": True})["ok"]
+    assert run_tool(s, "schedule_callback", {"reason": "x", "time": "5pm"})["error"] == "BAD_TIME"
+    run_tool(s, "log_complaint", {"details": "Last order had 10 instead of 12 Parachute 500 ml"})
+    assert run_tool(s, "report_signal", {"signal": "DISCOUNT_REQUEST", "detail": "wants 5% off"})["action"] == "DECLINE_AND_LOG"
+    run_tool(s, "escalate_to_human", {"reason": "wants sales rep"})
+    run_tool(s, "log_market_insight", {"insight": "Competitor scheme 10% off"})
+    run_tool(s, "mark_do_not_call", {"reason": "do not call again"})
+    types = {e.type for e in s.store.list_events(retailer_id="R003")}
+    assert {"CALLBACK", "COMPLAINT", "ESCALATION", "DISCOUNT_REQUEST", "MARKET_INSIGHT", "DO_NOT_CALL"} <= types
+    assert "R003" in s.store.runtime_dnc() and s.flags.busy and s.flags.complaint
+    assert run_tool(s, "get_cross_sell", {})["suggestion"] is None  # suppressed after complaint/busy
+
+
+def test_product_info_and_unknown_product(dbcopy, tmp_path):  # FR-09 basics (#49 extends)
+    s = guarded(dbcopy, tmp_path)
+    r = run_tool(s, "get_product_info", {"query": "Saffola oats"})
+    assert {p["sku_id"] for p in r["products"]} == {"P009", "P010", "P011"}
+    assert all("your_price_inr" in p and "mrp_inr" in p for p in r["products"])
+    assert run_tool(s, "get_product_info", {"query": "Colgate toothpaste"})["error"] == "PRODUCT_NOT_FOUND"
+
+
+def test_language_switch(dbcopy, tmp_path):  # CS05
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "5"})
+    assert run_tool(s, "set_language", {"language": "english"})["language"] == "English"
+    assert s.language == "English" and s.cart.lines == {"P001": 5}
+
+
+def test_end_call_discards_unconfirmed(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "5"})
+    run_tool(s, "end_call", {})
+    assert s.cart.status == "CANCELLED" and s.order is None and s.orders.list() == []
+
+
+def test_tool_schemas_are_clean():
+    schemas = tool_schemas()
+    assert len(schemas) == len(TOOLS) >= 20
+    blob = json.dumps(schemas)
+    assert "_req" not in blob
+    for t in schemas:
+        assert t["parameters"]["type"] == "object" and t["description"]
+
+
+def test_three_concurrent_sessions_isolated(dbcopy, tmp_path):  # NFR-10
+    results = {}
+
+    def run(rid, sku_words, qty):
+        s = make_session(dbcopy, tmp_path, rid)
+        llm = ScriptedProvider([
+            T("verify_identity", is_retailer=True), T("add_item", product=sku_words, quantity=str(qty)),
+            T("read_back_order"), say("read back"),
+            T("confirm_order", retailer_words="yes confirm"), say("done")])
+        a = Agent(s, llm)
+        a.respond("parachute order")
+        a.respond("yes confirm")
+        results[rid] = s
+
+    threads = [threading.Thread(target=run, args=a) for a in
+               [("R003", "Parachute 500 ml", 3), ("R004", "Parachute 200 ml", 4), ("R005", "Nihar 500 ml", 2)]]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert {rid: (s.order.retailer_id, s.order.lines[0].quantity_units) for rid, s in results.items()} == \
+        {"R003": ("R003", 3), "R004": ("R004", 4), "R005": ("R005", 2)}
+    assert len({s.call_id for s in results.values()}) == 3
+
+
+def test_llm_failure_degrades_gracefully(dbcopy, tmp_path):  # NFR-05
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "5"})
+
+    def boom(system, messages):
+        raise LLMError("429 rate limited after retries")
+    text = Agent(s, ScriptedProvider([boom])).respond("haan")
+    assert "technical" in text.lower() and s.ended and s.outcome == "TECH_FAILURE"
+    assert s.order is None and s.cart.status == "CANCELLED"
+    assert s.store.list_events(type="TECH_FAILURE") and s.store.pending_callbacks()
+
+
+def test_retry_with_backoff():
+    calls = {"n": 0}
+
+    class E(Exception):
+        code = 429
+
+    def fn():
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise E("rate limit")
+        return LLMResponse(text="ok")
+    assert with_retries(fn, retryable=lambda e: getattr(e, "code", 0) == 429, sleep=lambda _: None).text == "ok"
+    with pytest.raises(LLMError):
+        with_retries(lambda: (_ for _ in ()).throw(ValueError("bad")), retryable=lambda e: False, sleep=lambda _: None)
+
+
+def test_negation_detected_in_devanagari(dbcopy, tmp_path):
+    from gtt.agent.tools import _is_explicit_yes
+    assert not _is_explicit_yes("ठीक है", "ठीक है लेकिन नहीं, रुको")
+    assert _is_explicit_yes("ठीक है", "हाँ ठीक है, भेज दो")
+
+
+def test_purchase_history_hidden_until_identity_verified(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    s.identity_verified = False
+    r = run_tool(s, "get_product_info", {"query": "Saffola Gold 5 litre"})
+    assert r["ok"] and all("bought_before" not in p for p in r["products"])
+    s.identity_verified = True
+    r = run_tool(s, "get_product_info", {"query": "Saffola Gold 5 litre"})
+    assert all("bought_before" in p for p in r["products"])
+
+
+def test_failed_order_save_reopens_cart_for_retry(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    run_tool(s, "read_back_order", {})
+    s.retailer_turn += 1
+    s.last_user_text = "haan theek hai"
+    real = s.orders.place
+    s.orders.place = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
+    r = run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})
+    assert r["error"] == "ORDER_SAVE_FAILED" and r["retryable"] and s.cart.status == "READ_BACK" and s.order is None
+    s.orders.place = real
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["ok"]
+
+
+def test_llm_failure_after_order_placed_keeps_order_outcome(dbcopy, tmp_path):
+    from gtt.agent.llm import LLMError
+    s = make_session(dbcopy, tmp_path, "R003")
+
+    class Flaky(ScriptedProvider):
+        def generate(self, *a, **k):
+            if not self.script:
+                raise LLMError("503 after retries")
+            return super().generate(*a, **k)
+
+    llm = Flaky([T("verify_identity", is_retailer=True), T("add_item", product="Parachute 500 ml", quantity="3"),
+                 T("read_back_order"), say("read back")])
+    a = Agent(s, llm)
+    a.respond("parachute order")
+    llm.script.extend([T("confirm_order", retailer_words="yes confirm")])
+    reply = a.respond("yes confirm")   # confirm succeeds, then the goodbye generate() fails
+    assert s.order is not None and s.outcome == "ORDER_PLACED" and s.ended
+    assert not s.store.list_events(type="TECH_FAILURE") and not s.store.list_events(type="CALLBACK")
+    assert "call back" not in reply.lower() and "dobara" not in reply.lower()

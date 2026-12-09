@@ -173,6 +173,105 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Trade-offs:** Explicit codes make unexpected switches to a third language less smooth. That's acceptable: the brief's switching scenario is Hindi → English.
 - **Rejected:** Pure auto-detect (misdetects Assamese); Saarika (legacy).
 
+## D-20 · The LLM passes the retailer's words; code resolves products and quantities
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `add_item` takes the retailer's own words (product='Parachute 500 ml', quantity='pandrah'). A deterministic resolver (`gtt/orders/understand.py`) maps them to a SKU and quantity, or returns a clarification question. The LLM never picks a SKU ID or converts units on its own.
+- **Why:** CS07, CS11, CS12 and CS18 require "don't guess". A tested resolver (45-case table) is predictable; LLM unit conversion isn't.
+- **Trade-offs:** The alias tables must cover how retailers speak, including regional words. Phrasing they don't cover produces a clarifying question rather than an error, so the failure mode is safe.
+- **Rejected:** Letting the LLM output SKU IDs directly (it can hallucinate a SKU or convert "box" silently).
+
+## D-21 · Order confirmation must quote the retailer's last words, without negation
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `confirm_order(retailer_words)` succeeds only if the cart was read back at its current version, the quoted words appear in the retailer's last utterance, and that utterance has no negation word (nahi, no, mat, illa, nako, kaadu, ...).
+- **Why:** C5 (explicit confirmation). It stops the LLM from confirming on its own initiative or on a "haan... nahi ruko" reply. It works across languages without a "yes" dictionary per language.
+- **Trade-offs:** A retailer who says "no problem, confirm" is blocked because of "no" and gets asked again. That's the safe direction.
+- **Rejected:** Trusting the LLM's judgement of "yes"; a per-language affirmative word list (incomplete for 10 languages).
+
+## D-22 · Order IDs allocated optimistically with retry
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `ORD-<business date>-<n>` with n = count + 1, retried on a UNIQUE conflict.
+- **Why:** The concurrent-session test (NFR-10) found two parallel calls producing the same ID. Retrying on the database's UNIQUE key is the smallest correct fix for SQLite.
+- **Trade-offs:** IDs are sequential per database, not globally unique across distributors. At scale the OMS or a sequence service assigns IDs (#44).
+- **Rejected:** Random UUID order IDs (harder for distributors to read out on the phone).
+
+## D-23 · Default LLM model is a placeholder until the Day-1 spike
+**Status:** Proposed · 2026-12-09
+
+- **Decision:** `GTT_LLM_MODEL` defaults to `gemini-2.5-flash` in `.env.example`. The real choice is made when the Gemini key is available, by running the scenario suite and measuring latency (#24 spike).
+- **Why:** No key was available during the autonomous build session, so the Gemini adapter is exercised only through a scripted stand-in.
+- **Trade-offs:** The adapter's live behaviour (function-call round trips, thought signatures) is unverified until the spike.
+
+---
+
+## D-24 · One dial gate for every call; DNC is absolute, the window can be overridden with a logged reason
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** Every call (text CLI, API, and the voice session once #32 lands) starts with `Dialler.dial()` in `gtt/dialler.py`. In order, it:
+  1. resolves `Synthetic_Contact_ID` to the retailer and refuses unknown IDs;
+  2. re-checks do-not-call (dataset flag plus the runtime flag set during calls), with **no override**;
+  3. checks the clock against the preferred window plus the window the planner assigned today (callback or retry window). Outside these, dialling needs a non-empty override reason;
+  4. stops after `planner.max_attempts` unanswered attempts unless overridden;
+  5. simulates the ring. A no-answer writes a `NO_ANSWER` event that the planner turns into a retry in the next window.
+
+  Every attempt, refusals included, goes to a `dial_log` table, which `GET /dial/log` exposes.
+- **Why:** NFR-07 requires DNC at planning *and* at dial time; a retailer can opt out between planning and dialling (CS17). FR-02 needs identification from the supplied data. Overrides exist because a retailer may ask to be called outside their usual window. A reason plus an audit row keeps this accountable.
+- **Trade-offs:** Time is a simulated clock (`at`, HH:MM), not wall-clock time. Demos and tests stay deterministic, and the CLI defaults to the start of the retailer's window. A real deployment would pass the current local time. Windows are half-open (17:00 belongs to the 17:00–19:00 window). `POST /dial` returns 200 with `status: REFUSED` and a code rather than 4xx, so the console can show the message; only malformed input gets 422.
+- **Rejected:** Letting the DNC check be overridden "for testing" (the old `--allow-dnc` CLI flag was removed; tests use non-DNC retailers). Checking the window only in the planner (a manual dial would bypass it). Logging overrides only in app logs (not queryable for audit).
+
+---
+
+## D-25 · Scale plan is a reproducible model; provision 2× computed peak; judge on cost per order
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** All capacity and cost numbers in [scale.md](scale.md) come from `scripts/cost_model.py`, and a test fails if the doc drifts from the script. Capacity is provisioned at about 2× the computed peak (7,000 concurrent calls). The headline metric is **cost per confirmed order**, compared with a human telecaller baseline. At scale: model routing, prompt caching, and stock reserved at confirmation.
+- **Why:** Vendor prices and behaviour (connect rate, call length, order rate) are uncertain. A script lets Marico replace each assumption with pilot measurements in one place. The evening window holds 40% of retailers, so peak capacity, not the daily average, sets the cost of the infrastructure.
+- **Trade-offs:** Base case uses public list prices (STT ₹30/h, Bulbul v3 ₹30/10K, Gemini 2.5 Flash $0.30/$2.50 per M tokens, telephony ₹0.90/min estimate), which overstates cost at volume. At list prices, AI cost per call is close to a human's (₹13.6 vs ₹15.6); the case for scale rests on the levers (₹6.7 per call) and on elastic, consistent capacity, and the doc says so plainly.
+- **Rejected:** A single headline "cost per call" without sensitivity (hides that order rate dominates). Sizing from the daily average (2,188 concurrent), which would fail every evening.
+
+---
+
+## D-26 · Doubtful quantities need the retailer to repeat them in a later, clearly heard turn
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `add_item` and `update_item` share one gate. A quantity is held back, and the agent must repeat it and ask, when any of these holds:
+  - it is more than 5× the last order (spike);
+  - the turn's STT confidence is below `asr.low_confidence_threshold` (0.6);
+  - it is one of the teen/-ty pairs (13/30 … 19/90) and its partner fits the order history much better.
+
+  The quantity is accepted only when the retailer gives it again in a **later** turn that was heard clearly. The `confirm_large_quantity` flag no longer bypasses this. In text mode, `[unclear]` in a turn simulates low confidence (0.3); the voice pipeline passes the real STT confidence to `Agent.respond(text, asr_confidence)`.
+- **Why:** CS18 and the brief's "unclear speech" exception. Before this change, the model could "confirm" a spike by itself in the same turn (calling the tool twice, or setting the flag), and `update_item` skipped the spike check entirely, so "make it 150" went straight in. A misheard number is the most likely way a voice agent creates a wrong order.
+- **Trade-offs:** One extra question when a retailer genuinely orders a lot or when audio is noisy. If the retailer changes the number instead of repeating it, the new number is checked afresh. The confusable-pair rule fires only when the history makes the partner clearly more likely, to avoid questioning normal orders.
+- **Rejected:** Trusting the model to ask (prompt-only). Auto-correcting 50 → 15 from history (guessing; violates D-10). Asking about every number on every call (slow, annoying).
+
+---
+
+## D-27 · Console: in-memory live calls, one WebSocket pushing change-detected snapshots
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `gtt/console.py` keeps live calls in an in-process `CallManager`, one lock per call so turns never interleave. Every call starts through the dialler gate (D-24). One WebSocket (`/ws?call_id=`) rebuilds a snapshot every 250 ms (call list, selected call, events, orders) and sends it only when its hash changes. The page is a single static HTML file with vanilla JS. The operator types the retailer's side; an "unclear audio" tick sends `asr_confidence=0.3` (D-26).
+- **Why:** Meets "cart reflects changes within 1 s" and "events appear as created" with no event bus: tool calls change session state in place, and the next 250 ms tick picks it up, including mid-turn changes. Minimal by design (D-08); voice (#32) will register its sessions in the same manager, so the same panels show voice calls.
+- **Trade-offs:** Polling the DB every 250 ms per open tab is wasteful at scale but trivial for a demo with one or two tabs. Live calls are lost on server restart; orders and events are not, because they are in SQLite. No authentication: local demo only.
+- **Rejected:** A front-end framework build (time, and the brief says UI polish doesn't matter). Server-sent events plus REST polling (two mechanisms instead of one). Pushing from inside tools (couples business code to the UI).
+
+## D-28 · Metrics come from call logs alone; text-mode duration and speech cost are estimated and labelled
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** `gtt/eval/metrics.py` computes every metric from the per-call JSONL logs. `order_placed` now logs its lines, events are logged with their type, and a final `usage` entry is written after the goodbye turn. The DB is read only for reference data such as typical order value. `python -m gtt.eval.run --scenario all --report` runs every card into `runs/<timestamp>/` and writes both the scenario table and the metrics into `docs/eval_report.md` between markers. Tool errors are split into **failures** (bugs or model misuse: INTERNAL_ERROR, BAD_ARGUMENTS, UNKNOWN_*) and **guardrail refusals** (everything else). In text mode, call duration is estimated (words ÷ 2.5 words/s + 0.6 s per turn + LLM latency) and STT/TTS cost is derived from it; voice calls log real audio seconds (`session.speech`), which take precedence. Costs use the `scripts/cost_model.py` prices.
+- **Why:** Eval runs use throwaway DBs (clean data per scenario), so a DB-based report would see nothing. One code path measures scripted, persona, console and voice calls. Separating failures from refusals stops "the agent asked about boxes" being counted as an error. NFR-12 (≤ 3 min) and NFR-13 (cost per call and per order) need numbers before voice exists, so the estimate is used and labelled as such in the report.
+- **Trade-offs:** Text-mode duration is a model of speech, not a measurement; it will be replaced by audio seconds once voice runs. The report shows *pending* until live runs exist, never placeholder numbers.
+- **Rejected:** Hand-filled metrics tables (drift, and invites optimism). Copying each eval DB into a shared one (more moving parts than logging two extra fields).
+
+## D-29 · Review fixes: a yes only counts after the read-back is heard, and failures never lose or flip an order
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** (1) `confirm_order` needs a retailer turn *after* the one in which `read_back_order` ran (`s.read_back_turn`), and the quoted words must contain an affirmative token and no negation; matching keeps Indic combining marks so "नहीं" is seen. (2) A failed `orders.place` reopens the cart to READ_BACK and returns a retryable `ORDER_SAVE_FAILED`. (3) `_degrade` leaves a placed order as ORDER_PLACED (no TECH_FAILURE, no callback). (4) `bought_before` is only returned once identity is verified. (5) Product context is inherited only by segments that name no product ("20", "200 ml ke 10"); "Colgate 2" is PRODUCT_NOT_FOUND. (6) A connected dial closes the retailer's open callbacks; a DNC event cancels them. (7) A callback time no window covers gets an exact window of +/- `callback_tolerance_min` (30) so the dialler honours it. (8) Console snapshots copy live lists and retry; the WebSocket logs snapshot failures instead of exiting. (9) `--report` labels runs without raising for relative or outside paths.
+- **Why:** Found in the PR #54 review. (1) keeps C5/CS17 true even if the model calls read_back and confirm in one turn; (2)-(3) stop silent order loss and a false failure for a retailer who already ordered.
+- **Trade-offs:** The affirmative list is a closed word list across languages; an unlisted "yes" gets one extra ask, which is safer than a wrong order. Same-turn read-back plus confirm is now refused even when the retailer really did say yes before.
+- **Rejected:** Persisting before confirming (needs a second state in the order store). Locking the call for console snapshots (would stall the live view for a whole LLM turn).
+
 ---
 
 ## How to add a decision
