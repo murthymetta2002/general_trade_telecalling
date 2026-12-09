@@ -113,6 +113,15 @@ PAST = ["manga tha", "mangaya tha", "liya tha", "liye the", "li thi", "aaya", "a
         "mile", "bheja tha", "diya tha", "came", "got", "received", "ordered", "आया", "आए"]
 NEG_ORDER = ["mat bhej", "mat bhejo", "mat bhejna", "nahi bhej", "nahi bhejna", "nahi chahiye", "nahi chaiye",
              "don't send", "dont send", "do not send", "no need", "nahi lena", "मत भेज", "नहीं चाहिए"]
+REMOVE = ["hata do", "hatao", "hata dijiye", "nikal do", "nikalo", "remove", "delete", "cancel kar", "mat bhejo",
+          "nahi chahiye", "हटा दो", "हटाओ"]
+# Plain English (no Hindi/Indic function words): a retailer who just speaks English gets English (FR-03)
+ENGLISH_WORDS = {"the", "please", "send", "want", "is", "are", "i", "you", "my", "can", "we", "it", "that", "this",
+                 "all", "and", "of", "to", "for", "what", "how", "much", "need", "give", "me", "speaking", "yes",
+                 "no", "ok", "okay", "add", "also", "would", "like", "have", "do", "don't", "some", "more", "thanks",
+                 "thank", "with", "just", "only", "go", "ahead", "sure", "right", "good", "fine"}
+INDIC_WORDS = {"hai", "hain", "ke", "ka", "ki", "mein", "me", "nahi", "haan", "bhej", "kar", "ji", "aur", "kya",
+               "toh", "bas", "hoon", "hu", "bolo", "boliye", "theek", "achha", "chahiye", "dijiye", "abhi", "baad"}
 PIECE_WORDS = ["pieces", "piece", "pcs", "pc", "nag", "units", "unit", "bottle", "bottles", "packet", "packets"]
 LANG_NAMES = {
     "English": ["english", "angrezi", "angreji", "इंग्लिश"], "Hindi": ["hindi", "हिंदी"],
@@ -149,6 +158,8 @@ class Analysis:
     shelf_level: str | None = None
     shelf_units: int | None = None
     polarity: str | None = None                             # "YES"/"NO": whichever the retailer said first
+    english: bool = False                                   # the whole turn is plain English
+    indic: bool = False                                     # Hindi/Indic words or script in the turn
 
     def has(self, *names: str) -> bool:
         return any(n in self.intents for n in names)
@@ -238,6 +249,11 @@ def parse_time(t: str) -> str | None:
         if not m:
             m2 = re.search(r"(?:subah|morning|dopahar|afternoon|shaam|sham|evening)\s+(\d{1,2})\b", t)
             if not m2:
+                # a part of the day with no hour: the start of the matching calling window
+                for words_, hhmm in ((["subah", "morning", "सुबह"], "10:00"), (["dopahar", "afternoon", "दोपहर"], "12:00"),
+                                     (["shaam", "sham", "evening", "शाम"], "17:00")):
+                    if has_any(t, words_):
+                        return hhmm
                 return None
             h, mi = int(m2.group(1)), 0
         else:
@@ -393,6 +409,11 @@ def analyse(text: str, language: str = "Hindi", today: Date | None = None, cart_
     if a.item_clauses and not has_any(t, NEG_ORDER) and (
             (a.quantity and not ("SHELF" in i and not order_verb)) or (a.products and order_verb)):
         i.add("ITEM")
+    words = re.findall(r"[a-z']+", t)
+    a.indic = any(w in INDIC_WORDS for w in words) or any(ord(c) > 0x024F for c in text)
+    a.english = len([w for w in words if w in ENGLISH_WORDS]) >= 2 and not a.indic
+    if cart_skus and has_any(t, REMOVE) and a.products:
+        i.add("REMOVE")
     if cart_skus and re.search(r"\d+\s*(?:nahi|nahin|not|no)\b|(?:nahi|nahin|not)\s*,?\s*\d+|instead|badal|change|make it",
                                 t):
         i.add("CORRECTION")

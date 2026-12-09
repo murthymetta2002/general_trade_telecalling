@@ -155,7 +155,7 @@ def parse_quantity(t: str) -> tuple[int | None, str | None, str | None]:
             nums.append(NUMBER_WORDS[two]); i += 2; continue
         if re.fullmatch(r"\d+", w):
             nums.append(int(w))
-        elif w in NUMBER_WORDS and not (w == "do" and _do_is_verb(words, i)):
+        elif w in NUMBER_WORDS and not (w in ("do", "दो") and _do_is_verb(words, i)):
             nums.append(NUMBER_WORDS[w])
         i += 1
     if any(v in t for v in VAGUE) and not nums:
@@ -168,11 +168,11 @@ def parse_quantity(t: str) -> tuple[int | None, str | None, str | None]:
 
 
 def _do_is_verb(words: list[str], i: int) -> bool:
-    """'de do', 'bhej do', 'kar do' -> verb, not the number two."""
+    """'de do', 'bhej do', 'kar do' (also Devanagari 'भेज दो') -> verb, not the number two."""
     prev = words[i - 1] if i else ""
     nxt = words[i + 1] if i + 1 < len(words) else ""
-    return prev in {"de", "bhej", "kar", "rakh", "likh", "add", "daal", "dal"} or nxt in {"na", "ji", "dijiye"} \
-        or i == len(words) - 1 and prev not in NUMBER_WORDS
+    return prev in {"de", "bhej", "kar", "rakh", "likh", "add", "daal", "dal", "दे", "भेज", "कर", "रख", "लिख", "डाल"} \
+        or nxt in {"na", "ji", "dijiye", "ना", "जी"} or i == len(words) - 1 and prev not in NUMBER_WORDS
 
 
 FILLER_WORDS = {"ke", "ka", "ki", "ko", "wala", "wali", "wale", "bhi", "aur", "and", "bhej", "kar", "karo", "dena",

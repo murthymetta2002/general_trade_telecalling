@@ -48,6 +48,7 @@ class DialogueState:
     identity_asks: int = 0
     misunderstood: int = 0
     unclear_count: int = 0
+    english_streak: int = 0
 
 
 class RuleBasedProvider:
@@ -134,6 +135,11 @@ class RuleBasedProvider:
         a = analyse(text, s.language, config.REFERENCE_DATE, set(s.cart.lines))
         parts: list[tuple[str, dict]] = []
 
+        # English turns count up, Hindi/Indic turns reset, short neutral turns ("Yes", "Bas") leave it as is
+        st.english_streak = st.english_streak + 1 if a.english else 0 if a.indic else st.english_streak
+        if not a.language and s.language != "English" and st.english_streak >= 2:
+            a.language = "English"  # two plain-English turns in a row: mirror the retailer (FR-03)
+            a.intents.add("LANGUAGE")
         if a.language:
             yield from self.call("set_language", language=a.language)
             parts.append(("switched", {}))
@@ -283,6 +289,11 @@ class RuleBasedProvider:
         if a.has("PRODUCT_QUESTION"):
             return (yield from self._answer_product(a, text))
 
+        if a.has("REMOVE") and s.cart.lines:
+            reply = yield from self._remove(a)
+            if reply is not None:
+                return reply
+
         if a.has("CORRECTION") and s.cart.lines:
             reply = yield from self._correct(a)
             if reply is not None:
@@ -382,6 +393,17 @@ class RuleBasedProvider:
         added: list[dict] = []
         for clause in a.item_clauses:
             c = analyse(clause, s.language, config.REFERENCE_DATE)
+            in_cart = self._cart_sku(clause) if c.quantity else None
+            if in_cart:
+                was_read_back = st.phase == "READ_BACK"
+                r = yield from self.call("update_item", quantity=int(c.quantity), sku_id=in_cart)
+                if not r.get("ok"):
+                    return self._tool_error({**r, "sku_id": r.get("sku_id", in_cart)}, added)
+                st.focus_sku = in_cart
+                if was_read_back:
+                    return (yield from self._finish_order(prefix=[("changed", {})]))
+                added.append({"sku_id": in_cart, "product": self._name(in_cart), "qty": int(c.quantity)})
+                continue
             if not c.products and not _has_size(clause) and c.quantity and st.focus_sku:
                 r = yield from self.call("add_item", product=self._name(st.focus_sku), quantity=c.quantity,
                                          sku_id=st.focus_sku)
@@ -424,6 +446,8 @@ class RuleBasedProvider:
     def _tool_error(self, r: dict, added: list[dict]) -> list | None:
         """Turn a tool refusal into exactly one question, and remember what it was about."""
         st, err = self.st, r.get("error")
+        if st.phase == "READ_BACK":
+            st.phase = "ORDER"   # a new question: a later "haan" must not confirm the old read-back
         prefix = [("added", {"items": self._items(added)})] if added else []
         sku = r.get("sku_id")
         name = r.get("product") or (self._name(sku) if sku else "")
@@ -593,6 +617,8 @@ class RuleBasedProvider:
 
     def _read_back_reply(self, a: Analysis, text: str):
         st = self.st
+        if self.s.cart.status != "READ_BACK" or not st.last or st.last[0] not in ("read_back", "ask_confirm"):
+            return (yield from self._finish_order())   # the last question was something else: read back again
         if a.yes:
             r = yield from self.call("confirm_order", retailer_words=text)
             if r.get("ok"):
@@ -633,6 +659,35 @@ class RuleBasedProvider:
         if not r.get("ok"):
             return self._tool_error({**r, "sku_id": r.get("sku_id", sku)}, [])
         st.focus_sku = sku
+        if was_read_back:
+            return (yield from self._finish_order(prefix=[("changed", {})]))
+        st.pending = {"kind": "more"}
+        return [("changed", {}), ("more", {})]
+
+    def _cart_sku(self, clause: str) -> str | None:
+        """The one cart line a clause refers to ("Parachute 15 kar do" -> P001 when only P001 is in the cart)."""
+        s = self.s
+        if not s.cart.lines or not analyse(clause, s.language).products:
+            return None
+        line = interpret(clause, s.repo, s.retailer_id)[0]
+        cands = ([line.sku_id] if line.sku_id and line.status != "AMBIGUOUS_SKU" else []) or \
+            [c.sku_id for c in line.candidates]
+        hits = [c for c in cands if c in s.cart.lines]
+        return hits[0] if len(hits) == 1 else None
+
+    def _remove(self, a: Analysis):
+        st = self.st
+        sku = next((x for x in (self._cart_sku(c) for c in a.item_clauses or [a.text]) if x), None) or \
+            self._cart_sku(a.text)
+        if sku is None:
+            return None
+        was_read_back = st.phase == "READ_BACK"
+        r = yield from self.call("remove_item", sku_id=sku)
+        if not r.get("ok"):
+            return None
+        if not self.s.cart.lines:
+            st.phase, st.pending = "ORDER", {"kind": "more"}
+            return [("changed", {}), ("more", {})]
         if was_read_back:
             return (yield from self._finish_order(prefix=[("changed", {})]))
         st.pending = {"kind": "more"}

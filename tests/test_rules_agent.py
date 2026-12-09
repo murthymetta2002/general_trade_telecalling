@@ -255,3 +255,46 @@ def test_no_control_characters_in_source():
            for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
            if any(ord(ch) < 32 and ch != "\t" for ch in line)]
     assert not bad
+
+
+# ---------------------------------------------------------------- regressions from exploratory calls
+def test_change_at_read_back_without_negation_updates_and_reads_back_again(db_path, tmp_path):
+    s, replies = _call(db_path, tmp_path, ["Haan main hi hoon", "Haan", "Parachute 500 ml ke 10", "Bas",
+                                           "Parachute 15 kar do", "Haan theek hai"])
+    assert [(l.sku_id, l.quantity_units) for l in s.order.lines] == [("P001", 15)]
+    assert "15" in replies[-2] and "confirm" in replies[-2]
+
+
+def test_yes_to_another_question_after_read_back_never_confirms(db_path, tmp_path):
+    s, replies = _call(db_path, tmp_path, ["Haan main hi hoon", "Haan", "Parachute 500 ml ke 10", "Bas",
+                                           "Saffola Gold 5 litre wala 10 bhi", "Haan"])
+    assert s.order is None                      # "haan" accepted the 7 available, it did not confirm the order
+    assert s.cart.lines.get("P007") == 7
+    s2, _ = _call(db_path, tmp_path, ["Haan main hi hoon", "Haan", "Parachute 500 ml ke 10", "Bas",
+                                      "Saffola Gold 5 litre wala 10 bhi", "Haan", "Bas", "Haan ji, confirm kar do"])
+    assert {(l.sku_id, l.quantity_units) for l in s2.order.lines} == {("P001", 10), ("P007", 7)}
+
+
+def test_devanagari_bhej_do_is_a_verb_not_two(db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["हाँ जी, मैं ही बोल रहा हूँ", "हाँ बोलिए", "पैराशूट 500 ml के 12 भेज दो", "बस",
+                                     "हाँ जी, कन्फर्म कर दीजिए"])
+    assert [(l.sku_id, l.quantity_units) for l in s.order.lines] == [("P001", 12)]
+
+
+def test_remove_an_item(db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["Haan main hi hoon", "Haan", "Parachute 500 ml ke 10 aur Nihar 200 ml ke 5",
+                                     "Nihar hata do", "Bas", "Haan ji"])
+    assert [(l.sku_id, l.quantity_units) for l in s.order.lines] == [("P001", 10)]
+
+
+def test_part_of_day_without_an_hour_is_a_callback_time(db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["Haan main hi hoon", "Abhi busy hoon", "Shaam ko"])
+    assert [e.payload["time"] for e in s.store.list_events(type="CALLBACK")] == ["17:00"]
+
+
+def test_a_retailer_who_just_speaks_english_gets_english(db_path, tmp_path):
+    s, replies = _call(db_path, tmp_path, ["Yes speaking", "Yes", "Send 5 Parachute 200 ml and 3 Saffola Gold 1 litre",
+                                           "No", "That's all", "Yes confirm"])
+    assert s.language == "English" and replies[-1].startswith("Order confirmed")
+    s, _ = _call(db_path, tmp_path, ["Haan ji, main hi hoon", "Yes", "Parachute 500 ml ke 10 bhej do"])
+    assert s.language == "Hindi"                 # Hinglish with one English word is not a switch

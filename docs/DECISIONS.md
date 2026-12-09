@@ -280,6 +280,8 @@ Every significant decision in this project goes here: what we chose, why, what i
   - **Provider selection:** `GTT_LLM_PROVIDER=auto` is now the default. It uses Gemini when `GEMINI_API_KEY` is set and rules otherwise; `rules` or `gemini` forces one.
   - **Per-call state:** each call gets its own provider instance (`for_session`), so a shared provider object never mixes up calls.
   - **Report sections:** rule-mode eval results go in their own report sections (`scenarios-rules`, `metrics-rules`, `sweep-rules`), so LLM results can sit beside them later.
+  - **Safety rule in the engine:** an order is confirmed only when the agent's last question was the read-back (or "shall I confirm?"). A "haan" to any other question (stock cap, which size, alternative) never confirms; the order is read back again first.
+  - **Language mirroring:** an explicit request ("English mein", "let's talk in Tamil"), a change of script, or two plain-English turns with no Hindi/Indic words switch the language.
 - **Why:** The user asked for the complete functional requirements in rule mode before LLM work (2026-12-09). No key is set on the dev machine, so the agent, eval and demo were blocked. A deterministic agent is also:
   - a reliable demo fallback when the free tier returns 429s (NFR-05, NFR-17);
   - a regression oracle for the tool layer.
