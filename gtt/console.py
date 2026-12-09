@@ -208,23 +208,65 @@ def snapshot(call_id: str | None) -> dict:
             "events": events, "orders": orders}
 
 
+ACTIVE_FEEDS = 0   # open WebSocket feeds; a closed tab must not leave a loop behind (D-34)
+
+
+def signature(call_id: str | None) -> tuple:
+    """A cheap fingerprint of everything the page shows. The full snapshot (retailer brief, cart pricing, all
+    events and orders) is only built when this changes, so an idle tab costs a few small SQL counts per tick."""
+    conn = connect(config.DB_PATH)
+    try:
+        ev = conn.execute("SELECT COUNT(*), MAX(rowid), SUM(status = 'OPEN') FROM events").fetchone()
+        try:
+            od = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+        except Exception:  # noqa: BLE001 - the orders table appears with the first order store
+            od = 0
+    finally:
+        conn.close()
+    calls = tuple((c.session.call_id, c.session.ended, c.busy, c.session.cart.version, c.session.cart.status,
+                   len(c.session.transcript), c.session.identity_verified, c.session.language)
+                  for c in list(manager.calls.values()))
+    return tuple(ev), od, calls, call_id
+
+
 @router.websocket("/ws")
 async def ws(websocket: WebSocket, call_id: str | None = None):
+    global ACTIVE_FEEDS
     await websocket.accept()
-    last = None
+    closed = asyncio.Event()
+
+    async def watch() -> None:   # the only reader: notices a closed tab at once, not at the next send
+        try:
+            while (await websocket.receive())["type"] != "websocket.disconnect":
+                pass
+        except Exception:  # noqa: BLE001 - any receive failure means the client is gone
+            pass
+        finally:
+            closed.set()
+
+    watcher = asyncio.create_task(watch())
+    ACTIVE_FEEDS += 1
+    last_sig, last = None, None
     try:
-        while True:
+        while not closed.is_set():
             try:
-                snap = await asyncio.to_thread(snapshot, call_id)
+                sig = await asyncio.to_thread(signature, call_id)
+                if sig != last_sig:
+                    snap = await asyncio.to_thread(snapshot, call_id)
+                    body = json.dumps(snap, ensure_ascii=False, default=str)
+                    digest = hashlib.md5(body.encode()).hexdigest()
+                    if digest != last:
+                        await websocket.send_text(body)
+                        last = digest
+                    last_sig = sig
+            except (WebSocketDisconnect, RuntimeError):   # send on a closed socket
+                break
             except Exception:  # noqa: BLE001 - a bad snapshot must not silently stop the live feed
                 log.exception("console snapshot failed; retrying")
-                await asyncio.sleep(PUSH_INTERVAL_S)
-                continue
-            body = json.dumps(snap, ensure_ascii=False, default=str)
-            digest = hashlib.md5(body.encode()).hexdigest()
-            if digest != last:
-                await websocket.send_text(body)
-                last = digest
-            await asyncio.sleep(PUSH_INTERVAL_S)
-    except (WebSocketDisconnect, RuntimeError):   # the client went away (send on a closed socket)
-        return
+            try:
+                await asyncio.wait_for(closed.wait(), PUSH_INTERVAL_S)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        ACTIVE_FEEDS -= 1
+        watcher.cancel()

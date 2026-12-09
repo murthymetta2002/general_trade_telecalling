@@ -249,7 +249,7 @@ Every significant decision in this project goes here: what we chose, why, what i
 ---
 
 ## D-27 · Console: in-memory live calls, one WebSocket pushing change-detected snapshots
-**Status:** Accepted · 2026-12-09
+**Status:** Accepted · 2026-12-09 · the per-tick full snapshot is superseded by D-34
 
 - **Decision:** `gtt/console.py` keeps live calls in an in-process `CallManager`, one lock per call so turns never interleave. Every call starts through the dialler gate (D-24). One WebSocket (`/ws?call_id=`) rebuilds a snapshot every 250 ms (call list, selected call, events, orders) and sends it only when its hash changes. The page is a single static HTML file with vanilla JS. The operator types the retailer's side; an "unclear audio" tick sends `asr_confidence=0.3` (D-26).
 - **Why:** Meets "cart reflects changes within 1 s" and "events appear as created" with no event bus: tool calls change session state in place, and the next 250 ms tick picks it up, including mid-turn changes. Minimal by design (D-08); voice (#32) will register its sessions in the same manager, so the same panels show voice calls.
@@ -365,6 +365,29 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Vercel, which would need a polling console, a hosted database and serialised call state: about half a day of work and new failure modes.
   - Hugging Face Spaces (a Docker build, slower to iterate).
   - Deploying the LLM mode publicly (it would spend the free-tier key's quota for anyone who visits).
+
+## D-34 · Console feed: stop on disconnect, and build snapshots only when a cheap signature changes
+**Status:** Accepted · 2026-12-10 (supersedes D-27's "full snapshot every 250 ms")
+
+- **Decision:** Each WebSocket feed now does three things:
+  - It runs a reader task, so a closed tab ends its loop immediately.
+  - Every 250 ms it computes a cheap signature: event count, latest event and open-event count; order count; and per call its cart version and status, transcript length, busy, ended, identity and language.
+  - It builds and sends the full snapshot only when that signature changes.
+
+  `ACTIVE_FEEDS` counts the open feeds so a test can prove none leak. The page also gets an inline favicon, so it logs no 404.
+- **Why:** The first end-to-end test on the Render host (D-33) found the console unusable:
+  - a call-state read took 5 s and a dial took 3 s;
+  - the WebSocket died on a keep-alive timeout;
+  - the reply box stayed disabled for more than 30 s.
+
+  **Cause:** the server never read from the socket, so it only noticed a closed tab when it next sent. With nothing changing, every closed tab left a loop building a full snapshot 4 times a second, forever. On the free tier's ~0.1 CPU, a handful of those starved the server. D-27 had accepted "polling every 250 ms per tab" as fine for a demo; it is, but only for live tabs and cheap checks.
+- **Trade-offs:**
+  - **Missed changes:** a change the signature doesn't cover would not be pushed until something else changes. The signature covers every field the page renders from (calls, cart, transcript, events, orders), and a test checks pushes for add, update, remove and events.
+  - **Short busy flicker:** the "busy" flag can flip and flip back within one tick, so the "agent thinking…" tag may not show for very fast rule-mode turns. The reply box is still re-enabled by the request's own completion.
+- **Rejected:**
+  - A paid instance (it hides the leak instead of fixing it).
+  - An event bus or pushing directly from the tools (couples the agent to the UI; D-27 rejected it too).
+  - A longer push interval (slower updates; it doesn't stop the leak).
 
 ---
 

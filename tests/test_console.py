@@ -162,3 +162,28 @@ def test_render_blueprint_forces_rules_and_rebuilds_the_db():
     assert env["GTT_LLM_PROVIDER"] == "rules"
     assert not any("KEY" in k for k in env)            # no API keys on the public host
     assert svc["startCommand"].startswith("python -m gtt.data.load") and svc["healthCheckPath"] == "/health"
+
+
+def test_closed_tab_stops_its_feed_and_idle_feed_builds_no_snapshots(client, monkeypatch):
+    """D-34: on a small host, a closed tab used to leave a loop building full snapshots 4x a second forever."""
+    import time
+    cid = client.post("/calls", json={"contact_id": "TEST-0003", "at": "15:30"}).json()["call"]["call_id"]
+    built = []
+    real = console.snapshot
+    monkeypatch.setattr(console, "snapshot", lambda c: built.append(1) or real(c))
+    with client.websocket_connect(f"/ws?call_id={cid}") as ws:
+        ws.receive_json()
+        time.sleep(1.2)                        # ~5 ticks with nothing changing
+        assert len(built) == 1                 # only the first snapshot was built
+        assert console.ACTIVE_FEEDS == 1
+    for _ in range(50):                        # the client closed: the server loop must end promptly
+        if console.ACTIVE_FEEDS == 0:
+            break
+        time.sleep(0.05)
+    assert console.ACTIVE_FEEDS == 0
+
+
+def test_console_has_no_favicon_request():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "gtt" / "static" / "console.html").read_text(encoding="utf-8")
+    assert '<link rel="icon" href="data:,">' in html
