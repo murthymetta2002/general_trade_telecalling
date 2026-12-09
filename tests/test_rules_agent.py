@@ -245,6 +245,7 @@ def test_console_call_with_no_key(db_path, tmp_path, monkeypatch):
     for text in ("Haan main hi hoon", "Haan", "Parachute 500 ml ke 12", "Bas", "Haan ji, confirm kar dijiye"):
         state = c.post(f"/calls/{cid}/say", json={"text": text}).json()["call"]
     assert state["order"] and state["outcome"] == "ORDER_PLACED"
+    assert state["agent"] == "rules"
 
 
 # ---------------------------------------------------------------- repo hygiene
