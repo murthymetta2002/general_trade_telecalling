@@ -321,6 +321,27 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Keeping first-word polarity for confirmation: Hindi puts the negation after the word it negates, so this fails for exactly the phrases that matter.
   - A confidence score across intents: harder to explain and test than explicit evidence rules.
 
+## D-32 · Browser tests for the console: Playwright (Python), headless Chromium, rule-based agent, ubuntu-only in CI
+**Status:** Proposed · 2026-12-09 (story #63; build not started)
+
+- **Decision:** End-to-end tests of `/console` use Playwright for Python with headless Chromium.
+  - **Setup:** a pytest fixture starts uvicorn on a throwaway database copy, and the tests run against the rule-based agent (D-30), so every flow is deterministic and needs no key.
+  - **Gating:** the tests are marked `browser`, so plain `pytest` still passes on machines without a browser.
+  - **CI:** they run in one CI job on ubuntu, with failure screenshots uploaded as artifacts.
+- **Why:** The console's server side is tested, but nothing proves the page works for the operator on demo day: download button, preset buttons, live panels, layout at laptop resolution (FR-27, NFR-16).
+  - Playwright is Python, like the rest of the stack, so it needs no Node test toolchain.
+  - It auto-waits for elements, which suits a page that updates over a WebSocket.
+  - It captures downloads and console errors natively.
+- **Trade-offs:**
+  - The Chromium download (~150 MB) adds about 1 minute to that CI job.
+  - Only one OS and one browser are covered, because the page has no OS-specific code.
+  - Selector-based tests break when the markup changes.
+- **Rejected:**
+  - Selenium (needs a separate driver and more flaky waits).
+  - Cypress or Playwright for Node (a second language and toolchain for one page).
+  - Screenshot-diff visual testing (brittle for a page whose content changes on every run).
+  - Running on all three OSes (macOS minutes cost 10× on a private repo, for no extra coverage).
+
 ---
 
 ## How to add a decision
