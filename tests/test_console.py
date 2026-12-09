@@ -143,3 +143,22 @@ def test_cart_and_events_reach_the_page_within_a_second(db_path, tmp_path, monke
         assert pushed("Hata do", lambda s: cart(s) == []) < 1.0
         assert pushed("Dusri company scheme de rahi hai",
                       lambda s: any(e["type"] == "MARKET_INSIGHT" for e in s["events"])) < 1.0
+
+
+def test_root_redirects_to_console_and_health_reports_mode(client, monkeypatch):
+    """Hosting (D-33): the bare URL opens the console; /health is the host's liveness check."""
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code in (307, 302) and r.headers["location"] == "/console"
+    monkeypatch.setattr(config, "LLM_PROVIDER", "rules")
+    h = client.get("/health").json()
+    assert h == {"status": "ok", "agent": "rules", "retailers": 100, "business_date": "2026-11-20"}
+
+
+def test_render_blueprint_forces_rules_and_rebuilds_the_db():
+    import yaml
+    from pathlib import Path
+    svc = yaml.safe_load((Path(__file__).resolve().parent.parent / "render.yaml").read_text())["services"][0]
+    env = {e["key"]: e["value"] for e in svc["envVars"]}
+    assert env["GTT_LLM_PROVIDER"] == "rules"
+    assert not any("KEY" in k for k in env)            # no API keys on the public host
+    assert svc["startCommand"].startswith("python -m gtt.data.load") and svc["healthCheckPath"] == "/health"

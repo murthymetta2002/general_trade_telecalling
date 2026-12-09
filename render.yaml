@@ -1,0 +1,22 @@
+# Render blueprint (D-33): one free web service running the rule-based demo with no API keys.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo. Docs: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: gt-telecalling-demo
+    runtime: python
+    plan: free
+    branch: main
+    # Editable install: gtt/config.py finds data/, config/ and schemas/ relative to the source checkout.
+    buildCommand: pip install --upgrade pip && pip install -e .
+    # The database is rebuilt from the tracked workbook on every start (Render's free disk is ephemeral),
+    # so each deploy or restart begins from clean reference data.
+    startCommand: python -m gtt.data.load && uvicorn gtt.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.1"
+      - key: GTT_LLM_PROVIDER        # force the rule-based agent: no API keys are configured on the host
+        value: rules
+      - key: PYTHONUTF8
+        value: "1"

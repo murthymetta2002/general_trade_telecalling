@@ -133,3 +133,26 @@ def get_transcript(call_id: str, format: str = Query("md", pattern="^(md|json)$"
     if format == "json":
         return entries
     return PlainTextResponse(transcripts.render_markdown(entries), media_type="text/markdown; charset=utf-8")
+
+
+# ---------------------------------------------------------------- hosting (D-33)
+from fastapi.responses import RedirectResponse  # noqa: E402
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    """A hosted URL opens the ops console."""
+    return RedirectResponse("/console")
+
+
+@app.get("/health", tags=["hosting"], summary="Liveness check for the host; reports which agent mode is active")
+def health():
+    from gtt.agent.llm import resolve_provider_name
+    from gtt.data.repo import Repo
+    repo = Repo(config.DB_PATH)
+    try:
+        retailers = len(repo.list_retailers())
+    finally:
+        repo.conn.close()
+    return {"status": "ok", "agent": resolve_provider_name(), "retailers": retailers,
+            "business_date": config.REFERENCE_DATE.isoformat()}
