@@ -171,8 +171,10 @@ def _do_is_verb(words: list[str], i: int) -> bool:
     """'de do', 'bhej do', 'kar do' (also Devanagari 'भेज दो') -> verb, not the number two."""
     prev = words[i - 1] if i else ""
     nxt = words[i + 1] if i + 1 < len(words) else ""
-    return prev in {"de", "bhej", "kar", "rakh", "likh", "add", "daal", "dal", "दे", "भेज", "कर", "रख", "लिख", "डाल"} \
-        or nxt in {"na", "ji", "dijiye", "ना", "जी"} or i == len(words) - 1 and prev not in NUMBER_WORDS
+    if words[i] == "दो":   # Devanagari: a verb only after a verb stem or before ना/जी ("पैराशूट के दो" = two)
+        return prev in {"दे", "भेज", "कर", "रख", "लिख", "डाल"} or nxt in {"ना", "जी"}
+    return prev in {"de", "bhej", "kar", "rakh", "likh", "add", "daal", "dal"} or nxt in {"na", "ji", "dijiye"} \
+        or i == len(words) - 1 and prev not in NUMBER_WORDS
 
 
 FILLER_WORDS = {"ke", "ka", "ki", "ko", "wala", "wali", "wale", "bhi", "aur", "and", "bhej", "kar", "karo", "dena",

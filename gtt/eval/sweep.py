@@ -60,10 +60,18 @@ def _vocab(lang: str) -> set[str]:
 
 
 def run_language(lang: str, retailer_id: str, db_path: Path | str | None = None) -> SweepResult:
-    tmp = Path(tempfile.mkdtemp(prefix="gtt-sweep-"))
-    db = tmp / "sweep.db"
-    shutil.copy(db_path or config.DB_PATH, db)
-    s = CallSession(retailer_id, db_path=db, log_dir=None, export_dir=None)
+    """One call on a throwaway copy of the database; the copy and its connection are always cleaned up."""
+    with tempfile.TemporaryDirectory(prefix="gtt-sweep-", ignore_cleanup_errors=True) as tmp:
+        db = Path(tmp) / "sweep.db"
+        shutil.copy(db_path or config.DB_PATH, db)
+        s = CallSession(retailer_id, db_path=db, log_dir=None, export_dir=None)
+        try:
+            return _call(s, lang, retailer_id)
+        finally:
+            s.conn.close()   # before the directory is removed (Windows keeps open files locked)
+
+
+def _call(s: CallSession, lang: str, retailer_id: str) -> SweepResult:
     s.language = lang
     repo = Repo(conn=s.conn)
     rec = next(i for i in recommend(repo, retailer_id).items if i.available_units >= 2)
@@ -91,10 +99,16 @@ def run_language(lang: str, retailer_id: str, db_path: Path | str | None = None)
 def run_all(db_path: Path | str | None = None) -> list[SweepResult]:
     repo = Repo(db_path or config.DB_PATH)
     by_lang: dict[str, str] = {}
-    for r in repo.list_retailers():
-        if not repo.get_preferences(r.retailer_id).do_not_call:
-            by_lang.setdefault(r.preferred_language, r.retailer_id)
-    by_lang.setdefault("English", by_lang["Hindi"])
+    try:
+        for r in repo.list_retailers():
+            if not repo.get_preferences(r.retailer_id).do_not_call:
+                by_lang.setdefault(r.preferred_language, r.retailer_id)
+    finally:
+        repo.conn.close()
+    if not by_lang:
+        raise ValueError("No callable retailer in the dataset: nothing to sweep")
+    # English is no retailer's preferred language: test it on a Hindi retailer (code-switching), else any retailer
+    by_lang.setdefault("English", by_lang.get("Hindi") or next(iter(by_lang.values())))
     return [run_language(lang, rid, db_path) for lang, rid in by_lang.items()]
 
 

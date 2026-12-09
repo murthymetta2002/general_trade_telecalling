@@ -318,3 +318,58 @@ def test_callback_time_in_tamil(db_path, tmp_path):
 def test_bare_product_name_asks_for_the_quantity(db_path, tmp_path):
     s, replies = _call(db_path, tmp_path, ["Haan", "Haan", "Parachute 500 ml"])
     assert "kitne" in replies[-1] and not s.cart.lines
+
+
+# ---------------------------------------------------------------- PR #62 review findings
+@pytest.mark.parametrize("words", ["Abhi nahi, kal phir call karna", "Not now, call me again tomorrow",
+                                   "Not now, call me again later", "Abhi nahi, phir call karna"])
+def test_call_again_later_is_a_callback_never_do_not_call(words, db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["Haan main hi hoon", words, "Shaam 5 baje"])
+    assert not s.store.list_events(type="DO_NOT_CALL") and s.store.list_events(type="CALLBACK")
+    assert s.outcome != "DO_NOT_CALL"
+
+
+def test_explicit_opt_out_still_marks_do_not_call(db_path, tmp_path):
+    for words in ("Mujhe dobara call mat karna", "Please don't call me again", "Kabhi phone mat karna"):
+        s, _ = _call(db_path, tmp_path, ["Haan main hi hoon", words])
+        assert s.outcome == "DO_NOT_CALL", words
+
+
+@pytest.mark.parametrize("words", ["Sahi nahi hai, 10 nahi 12 chahiye", "Theek hai, lekin quantity galat hai",
+                                   "Theek nahi hai", "Haan theek hai, nahi to kal"])
+def test_rejection_at_read_back_never_confirms(words, db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["Haan main hi hoon", "Haan", "Parachute 500 ml ke 10", "Bas", words])
+    assert s.order is None
+
+
+def test_env_example_leaves_the_key_empty():
+    from dotenv import dotenv_values
+    values = dotenv_values(ROOT / ".env.example")
+    assert values["GEMINI_API_KEY"] in ("", None)
+
+
+@pytest.mark.parametrize("words", ["Nahi abhi busy hoon, shaam ko call karna", "Not now, call me later",
+                                   "Abhi nahi, baad mein call karo"])
+def test_busy_at_the_greeting_is_a_callback_not_a_wrong_person(words, db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, [words, "Shaam 6 baje"])
+    assert not s.store.list_events(type="WRONG_PERSON") and s.store.list_events(type="CALLBACK")
+    assert not s.identity_verified
+
+
+@pytest.mark.parametrize("words", ["Send 5 Nihar 200 ml instead of Parachute", "Parachute 500 ml 10 bhej do, galat mat bhejna"])
+def test_todays_instructions_are_not_complaints(words, db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["Haan main hi hoon", "Haan", words])
+    assert not s.store.list_events(type="COMPLAINT") and s.cart.lines
+
+
+def test_no_problem_is_not_a_refusal(db_path, tmp_path):
+    s, _ = _call(db_path, tmp_path, ["Haan main hi hoon", "Haan", "Parachute 500 ml ka stock kam hai", "No problem, send it"])
+    assert "P001" in s.cart.lines
+
+
+def test_sweep_cleans_up_its_temp_databases(db_path):
+    import tempfile
+    from gtt.eval.sweep import run_language
+    before = set(Path(tempfile.gettempdir()).glob("gtt-sweep-*"))
+    assert run_language("Hindi", "R003", db_path).passed
+    assert set(Path(tempfile.gettempdir()).glob("gtt-sweep-*")) == before

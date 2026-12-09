@@ -95,8 +95,10 @@ def test_corrections_need_a_cart():
 def test_polarity_follows_the_first_word():
     a = analyse("Nahi, pehle delivery theek karo.", "Hindi", TODAY)
     assert a.no and not a.yes
-    a = analyse("Haan theek hai, nahi to kal", "Hindi", TODAY)
+    a = analyse("Haan ji, bhej do, kuch nahi badalna", "Hindi", TODAY)
     assert a.yes and not a.no
+    a = analyse("Haan theek hai, nahi to kal", "Hindi", TODAY)   # mixed: never read as a clean yes (PR #62 review)
+    assert not a.yes
 
 
 @pytest.mark.parametrize("text,expected", [

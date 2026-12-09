@@ -299,6 +299,28 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Making rules the default even when a key exists (the brief asks for something better than an IVR; the LLM stays the primary experience).
   - Letting rule mode bypass the tools for speed (it would create a second place where business rules live).
 
+## D-31 · Rule NLU errs toward asking again: opt-outs, rejections and complaints need explicit evidence
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** These changes come from the PR #62 review.
+  1. **Do-not-call** needs an explicit phrase ("don't call me again") or a negation that governs the call itself ("dobara call **mat** karna"). A "no" next to a time, a date, or a busy/later cue is a callback request.
+  2. **Confirming an order** needs a standalone yes. A negated positive ("sahi **nahi** hai", "theek hai, lekin galat hai") or any mixed yes/no never confirms; the agent asks again or asks what to change.
+  3. **English "no"/"not"** count only at the start of a clause ("No, that's all"). "No problem", "not bad" and "not at all" are not refusals.
+  4. **Complaints** are logged only when the retailer describes a past problem (a past-tense cue and no order verb in that clause). "Send Nihar instead of Parachute" is an order.
+  5. **At the greeting**, busy, callback, a request for a person, or "not now" go to the callback flow before identity is decided; only a bare "no" or "wrong number" means wrong person.
+  6. **Devanagari "दो"** is the verb "give" only after a verb stem or before ना/जी; otherwise it is the number two.
+  7. **`.env.example`** never puts a comment on a value line, because python-dotenv reads it as the value. A bogus key would silently switch `auto` to Gemini.
+  8. **Eval and sweep** runs use self-deleting temp directories and close their DB connections.
+- **Why:**
+  - Each original behaviour turned an ordinary call into an irreversible or wrong outcome. A callback request became a permanent opt-out; a rejection became a placed order; an instruction became an escalated complaint; a busy owner was logged as a wrong number.
+  - Asking one more question costs a few seconds. These mistakes cost the retailer relationship (C5, CS16, CS17).
+- **Trade-offs:**
+  - Some genuine yeses phrased with a negation ("haan, kuch nahi badalna") get one extra confirmation question.
+  - A complaint said in the present tense with no past cue is not logged by the rules; the retailer has to say it again or ask for a person.
+- **Rejected:**
+  - Keeping first-word polarity for confirmation: Hindi puts the negation after the word it negates, so this fails for exactly the phrases that matter.
+  - A confidence score across intents: harder to explain and test than explicit evidence rules.
+
 ---
 
 ## How to add a decision

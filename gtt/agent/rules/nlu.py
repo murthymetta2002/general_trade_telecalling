@@ -25,7 +25,8 @@ from gtt.orders.understand import (BRAND_ALIASES, NUMBER_WORDS, PRODUCT_KEYWORDS
 COMMON_YES = ["haan", "haa", "han", "haanji", "haan ji", "ji haan", "ji", "yes", "yeah", "yep", "yup", "ok", "okay",
               "theek hai", "thik hai", "theek", "thik", "sahi hai", "sahi", "bilkul", "zaroor", "jaroor", "jarur",
               "kar do", "kar dijiye", "kardo", "bhej do", "bhej dijiye", "bhejdo", "confirm", "done", "sure",
-              "correct", "right", "chalega", "boliye", "bataiye", "batao", "bolo", "go ahead", "please do",
+              "correct", "right", "chalega", "boliye", "bataiye", "batao", "bolo", "go ahead", "please do", "no problem",
+              "send it", "please send", "sounds good",
               "हाँ", "हां", "जी", "ठीक है", "बिल्कुल", "सही"]
 YES_BY_LANG = {
     "Tamil": ["aam", "aamaa", "aama", "sari", "seri", "ஆம்", "சரி"],
@@ -38,7 +39,15 @@ YES_BY_LANG = {
     "Odia": ["han", "hau", "thik achhi", "ହଁ", "ଠିକ ଅଛି"],
     "Assamese": ["hoy", "ha", "thik ase", "হয়", "ঠিক আছে"],
 }
-COMMON_NO = ["nahi", "nahin", "nai", "no", "nope", "mat", "not", "नहीं", "नही", "मत"]
+COMMON_NO = ["nahi", "nahin", "nai", "nope", "mat", "नहीं", "नही", "मत"]   # English "no"/"not": see english_no()
+NO_EXCEPTIONS = ["no problem", "no issue", "no issues", "not at all", "not bad", "no worries", "nothing wrong"]
+# A positive word that is negated right after it, Hindi word order: "sahi nahi hai", "theek nahi", "not correct"
+NEGATED_YES = re.compile(r"(?<![\w'])(?:sahi|theek|thik|correct|right|ok|okay|confirm|bilkul|सही|ठीक)\s+(?:\S+\s+)?"
+                         r"(?:nahi|nahin|nai|not|नहीं)(?![\w'])|(?<![\w'])not\s+(?:correct|right|ok|okay|fine)(?![\w'])")
+REJECT = ["galat", "wrong", "गलत", "mistake"]   # about today's order (a past problem is a complaint instead)
+# The negation that governs the call itself: "dobara call mat karna", "malli call cheyakandi", "thirumba call panna vendam"
+CALL_NEGATED = re.compile(r"(?:call|phone|fon|कॉल|फोन)\s+(?:\S+\s+){0,2}?(?:mat|nahi|nahin|na|vendam|venda|beda|nako|"
+                          r"cheyakandi|cheyyakandi|cheyyoddu|korben na|nokoriba|मत|नहीं)(?![\w'])")
 NO_BY_LANG = {
     "Tamil": ["illa", "illai", "vendam", "இல்லை", "வேண்டாம்"],
     "Telugu": ["ledu", "vaddu", "లేదు", "వద్దు"],
@@ -112,6 +121,8 @@ ORDER_VERBS = ["bhej", "bhejo", "de do", "dedo", "de dijiye", "dijiye", "chahiye
                "lenge", "please", "भेज", "चाहिए"]
 PAST = ["manga tha", "mangaya tha", "liya tha", "liye the", "li thi", "aaya", "aaye", "aayi", "aaya tha", "mila",
         "mile", "bheja tha", "diya tha", "came", "got", "received", "ordered", "आया", "आए"]
+PAST_CONTEXT = ["tha", "thi", "the order", "pichhli baar", "pichhla", "pichhle", "pichli baar", "last order", "last time",
+                "previous order", "last delivery", "was wrong", "were wrong", "was", "were", "पिछली बार", "पिछला", "था"]
 NEG_ORDER = ["mat bhej", "mat bhejo", "mat bhejna", "nahi bhej", "nahi bhejna", "nahi chahiye", "nahi chaiye",
              "don't send", "dont send", "do not send", "no need", "nahi lena", "मत भेज", "नहीं चाहिए"]
 REMOVE = ["hata do", "hatao", "hata dijiye", "nikal do", "nikalo", "remove", "delete", "cancel kar", "mat bhejo",
@@ -187,6 +198,31 @@ def normalise(text: str) -> str:
 
 def has_any(t: str, phrases) -> bool:
     return any(re.search(rf"(?<![\w']){re.escape(p)}(?![\w'])", t) for p in phrases)
+
+
+def english_no(text: str) -> bool:
+    """English "no" only where it is an answer: a clause that starts with it ("No, that's all", "not now").
+    "No problem", "not bad" and "not at all" are not refusals."""
+    for clause in re.split(r"[.,!?;]", text.lower()):
+        c = " " + clause.strip() + " "
+        if has_any(c, NO_EXCEPTIONS):
+            continue
+        if re.match(r" (?:no|nope|not)(?![\w'])", c):
+            return True
+    return False
+
+
+def describes_past_problem(text: str) -> bool:
+    """A complaint is about something that already happened ("pichhla order galat tha", "I got 8 instead of 12").
+    "Send Nihar instead of Parachute" or "galat mat bhejna" are instructions for today's order, not complaints."""
+    for clause in re.split(r"[.!?;,]", text):
+        c = normalise(clause)
+        problem = has_any(c, COMPLAINT) or SWAP_COMPLAINT.search(c)
+        if problem and has_any(c, PAST + PAST_CONTEXT) and not (has_any(c, ORDER_VERBS) and not has_any(c, PAST)):
+            return True
+    t = normalise(text)   # "Last order was wrong, I got 8 instead of 12": the past cue may sit in the next clause
+    return bool((has_any(t, COMPLAINT) or SWAP_COMPLAINT.search(t)) and has_any(t, PAST + PAST_CONTEXT)
+                and not has_any(t, ORDER_VERBS))
 
 
 def first_match(t: str, phrases) -> int | None:
@@ -353,13 +389,24 @@ def analyse(text: str, language: str = "Hindi", today: Date | None = None, cart_
     a.products = mentions_product(_norm(text))
     if has_any(t, yes):
         i.add("YES")
-    if has_any(t, no):
-        i.add("NO")
     py, pn = first_match(t, yes), first_match(t, no)
+    en_no = english_no(text)                 # "No, ..." / "not now" but never "no problem" / "not at all"
+    if en_no:
+        pn = min(x for x in (pn, first_match(t, ["no", "nope", "not"])) if x is not None)
+    rejects = bool(NEGATED_YES.search(t)) or (has_any(t, REJECT) and not has_any(t, PAST)
+                                              and not re.search(r"(?:galat|wrong|गलत)\s+(?:mat|na|nahi|मत)", t))
+    if pn is not None or rejects:
+        i.add("NO")
+    if rejects:   # "sahi nahi hai", "theek hai, lekin quantity galat hai": a rejection, never a yes
+        pn = -1
     a.polarity = None if py is None and pn is None else "YES" if pn is None or (py is not None and py < pn) else "NO"
     if has_any(t, DONE):
         i.add("DONE")
-    if has_any(t, DNC) or (has_any(t, AGAIN) and has_any(t, CALL_WORDS) and has_any(t, no)):
+    a.time, a.date = parse_time(t), parse_date(t, today)
+    busy = has_any(t, BUSY)
+    # Opt-out needs an explicit phrase, or "again/never ... call ... <negation of the call>". A "no" next to a time,
+    # a date or a busy/later cue is a callback request ("abhi nahi, kal phir call karna"), never a DNC.
+    if has_any(t, DNC) or (has_any(t, AGAIN) and CALL_NEGATED.search(t) and not (a.time or a.date or busy)):
         i.add("DNC")
     if has_any(t, HUMAN):
         i.add("HUMAN")
@@ -367,10 +414,9 @@ def analyse(text: str, language: str = "Hindi", today: Date | None = None, cart_
         i.add("ROBOT")
         if has_any(t, ROBOT_Q) or has_any(t, ["are you", "kya aap", "aap"]):
             i.discard("HUMAN")  # "are you a real person?" asks what we are; it is not a request for a human
-    a.time, a.date = parse_time(t), parse_date(t, today)
     calls_later = has_any(t, CALL_WORDS) and not has_any(t, ["call mat", "phone mat"])
-    if has_any(t, BUSY) and "DNC" not in i:
-        i.add("BUSY")
+    if (busy or (calls_later and has_any(t, AGAIN))) and "DNC" not in i:
+        i.add("BUSY")   # "abhi nahi, phir call karna": call me again later
     if (calls_later or "BUSY" in i) and (a.time or a.date) and "DNC" not in i:
         i.add("CALLBACK")
     if has_any(t, COMPETITOR):
@@ -381,11 +427,11 @@ def analyse(text: str, language: str = "Hindi", today: Date | None = None, cart_
         i.add("OTHER_BRAND" if asks else "COMPETITOR")
     if has_any(t, STOCKED):
         i.add("STOCKED")
-    if has_any(t, NOT_INTERESTED) or ("STOCKED" in i and "NO" in i):
-        i.add("NOT_INTERESTED")
+    if (has_any(t, NOT_INTERESTED) or ("STOCKED" in i and "NO" in i)) and not i & {"BUSY", "CALLBACK"}:
+        i.add("NOT_INTERESTED")   # "not now, call me tomorrow" is a callback, not a refusal
     if has_any(t, DELIVERY) or ("delivery" in t and has_any(t, ["late", "der", "theek karo", "slow"])):
         i.add("DELIVERY")
-    elif has_any(t, COMPLAINT) or SWAP_COMPLAINT.search(t):
+    elif describes_past_problem(text):
         i.add("COMPLAINT")
     if has_any(t, DISCOUNT) and not has_any(t, NO_DISCOUNT):
         i.add("DISCOUNT")
@@ -414,8 +460,10 @@ def analyse(text: str, language: str = "Hindi", today: Date | None = None, cart_
         a.shelf_level, a.shelf_units = _shelf(t)
         if a.shelf_level or a.shelf_units is not None:
             i.add("SHELF")
-    order_verb = has_any(t, ORDER_VERBS) and not has_any(t, NEG_ORDER)
-    if a.item_clauses and not has_any(t, NEG_ORDER) and (
+    # negation is judged per clause: "10 bhej do, galat mat bhejna" still orders 10
+    a.item_clauses = [c for c in a.item_clauses if not has_any(normalise(c), NEG_ORDER)]
+    order_verb = any(has_any(normalise(c), ORDER_VERBS) for c in a.item_clauses)
+    if a.item_clauses and (
             (a.quantity and not ("SHELF" in i and not order_verb)) or (a.products and order_verb)):
         i.add("ITEM")
     words = re.findall(r"[a-z']+", t)

@@ -62,15 +62,15 @@ Source: 31 scenario calls in runs/rules-20261209
 
 | Metric | Value | Basis |
 |---|---|---|
-| Calls analysed | 124 (124 ended cleanly; 0 voice) | measured |
+| Calls analysed | 186 (186 ended cleanly; 0 voice) | measured |
 | Order conversion | 55% | measured |
 | Average order value | ₹2,414 (0.50× typical) | measured |
 | Lines per order | 1.2 | measured |
 | Cross-sell offered / accepted | 48% / 0% | measured |
 | Turns per call | 10.5 | measured |
 | Median duration, order calls (NFR-12 ≤ 3 min) | 1.1 min ✅ (p90 1.2 min) | estimated in text mode |
-| LLM latency per turn p50 / p95 | 48 / 97 ms | measured |
-| Tool failures (bugs) | 0% of 756 tool calls | measured |
+| LLM latency per turn p50 / p95 | 50 / 101 ms | measured |
+| Tool failures (bugs) | 0% of 1134 tool calls | measured |
 | Guardrail refusals (clarify, stock, read-back) | 5% | measured |
 | Escalation rate | 16% | measured |
 | LLM tokens per call | 0 | measured |

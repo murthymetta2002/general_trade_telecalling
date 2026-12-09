@@ -165,7 +165,11 @@ class RuleBasedProvider:
         st, t = self.st, a.norm
         if a.has("ROBOT"):
             return [("robot", {}), ("reask_identity", self._address())]
-        wrong = has_any(t, WRONG_PERSON) or (a.has("NO") and not has_any(t, STAFF))
+        # "Not now / busy / call later / I want a person" are answers to the call, not to "is this the shop?":
+        # handle them in the main flow (callback etc.). Only a bare "no" (or "wrong number") means wrong person.
+        if not has_any(t, WRONG_PERSON) and (a.has("BUSY", "CALLBACK", "HUMAN", "NOT_INTERESTED") or a.time or a.date):
+            return None
+        wrong = has_any(t, WRONG_PERSON) or (a.no and not has_any(t, STAFF))
         if wrong:
             yield from self.call("verify_identity", is_retailer=False, note=text)
             yield from self._end("WRONG_PERSON")
@@ -622,7 +626,7 @@ class RuleBasedProvider:
         st = self.st
         if self.s.cart.status != "READ_BACK" or not st.last or st.last[0] not in ("read_back", "ask_confirm"):
             return (yield from self._finish_order())   # the last question was something else: read back again
-        if a.yes:
+        if a.yes and not a.has("NO"):   # a standalone yes: "sahi nahi hai" / "theek hai, lekin galat" never confirm
             r = yield from self.call("confirm_order", retailer_words=text)
             if r.get("ok"):
                 yield from self._end("ORDER_PLACED")

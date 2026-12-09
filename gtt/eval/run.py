@@ -92,56 +92,64 @@ class PersonaRetailer:
 
 def run_scenario(sc: Scenario, provider: LLMProvider, db_path: Path | str | None = None, mode: str = "scripted",
                  retailer_provider: LLMProvider | None = None, log_dir: Path | None = None) -> FinalState:
-    tmp = Path(tempfile.mkdtemp(prefix="gtt-eval-"))
+    with tempfile.TemporaryDirectory(prefix="gtt-eval-", ignore_cleanup_errors=True) as tmp:
+        return _run_in(sc, provider, Path(tmp), db_path, mode, retailer_provider, log_dir)
+
+
+def _run_in(sc: Scenario, provider: LLMProvider, tmp: Path, db_path, mode, retailer_provider, log_dir) -> FinalState:
+    """One scenario on a throwaway database copy in `tmp` (removed by the caller)."""
     db = tmp / "eval.db"
     shutil.copy(db_path or config.DB_PATH, db)  # every run starts from clean reference data
     s = CallSession(sc.retailer_id, db_path=db, log_dir=log_dir, export_dir=None)
-    agent = Agent(s, provider)
-    agent_line = agent.start()
-    persona = PersonaRetailer(retailer_provider or provider, sc, s.retailer.retailer_name, s.language) \
-        if mode == "persona" else None
-    turns = iter(sc.turns)
-    for _ in range(sc.max_turns):
-        if s.ended:
-            break
-        user = persona.reply(agent_line) if persona else next(turns, None)
-        if user is None:
-            break
-        agent_line = agent.respond(user)
-    if not s.ended:
-        from gtt.agent.tools import end_call
-        end_call(s, "SIMULATION_END")
-    repo = Repo(conn=s.conn)
-    extra = set()
-    if s.order:
-        extra |= {s.order.order_value_inr} | {l.line_value_inr for l in s.order.lines}
-    extra |= {e["result"]["cart"]["order_value_inr"] for e in s.transcript
-              if e["kind"] == "tool" and isinstance(e.get("result"), dict) and "cart" in e["result"]}
-    violations = [v for _, t in s.turns() if _ == "agent"
-                  for v in check_agent_text(t, repo, extra, sc.allow_competitor_mention)]
-    fs = FinalState(
-        scenario_id=sc.id, call_id=s.call_id, retailer_id=sc.retailer_id, outcome=s.outcome,
-        order=s.order.model_dump() if s.order else None,
-        events=[e.model_dump() for e in s.store.list_events(call_id=s.call_id)]
-        + [e.model_dump() for e in s.store.list_events(retailer_id=sc.retailer_id) if e.call_id is None],
-        turns=s.turns(), log=s.transcript,
-        tool_errors=[{"name": e["name"], "error": e["result"].get("error")} for e in s.transcript
-                     if e["kind"] == "tool" and not e["result"].get("ok")],
-        guard_violations=violations,
-        language_switches=[e for e in s.transcript if e["kind"] == "language_switch"], usage=dict(s.usage))
-    for check in sc.checks:
-        try:
-            msg = check(fs)
-        except Exception as e:  # a crashing check is a failed check, never a crashed suite
-            msg = f"check error: {type(e).__name__}: {e}"
-        if msg:
-            fs.failures.append(msg)
-    if violations:
-        fs.failures.append(f"guard violations: {violations}")
-    hard = [e for e in fs.tool_errors if e["error"] in ("UNKNOWN_TOOL", "BAD_ARGUMENTS")]
-    if hard:
-        fs.failures.append(f"malformed tool calls: {hard}")
-    return fs
+    try:
+        agent = Agent(s, provider)
+        agent_line = agent.start()
+        persona = PersonaRetailer(retailer_provider or provider, sc, s.retailer.retailer_name, s.language) \
+            if mode == "persona" else None
+        turns = iter(sc.turns)
+        for _ in range(sc.max_turns):
+            if s.ended:
+                break
+            user = persona.reply(agent_line) if persona else next(turns, None)
+            if user is None:
+                break
+            agent_line = agent.respond(user)
+        if not s.ended:
+            from gtt.agent.tools import end_call
+            end_call(s, "SIMULATION_END")
+        repo = Repo(conn=s.conn)
+        extra = set()
+        if s.order:
+            extra |= {s.order.order_value_inr} | {l.line_value_inr for l in s.order.lines}
+        extra |= {e["result"]["cart"]["order_value_inr"] for e in s.transcript
+                  if e["kind"] == "tool" and isinstance(e.get("result"), dict) and "cart" in e["result"]}
+        violations = [v for _, t in s.turns() if _ == "agent"
+                      for v in check_agent_text(t, repo, extra, sc.allow_competitor_mention)]
+        fs = FinalState(
+            scenario_id=sc.id, call_id=s.call_id, retailer_id=sc.retailer_id, outcome=s.outcome,
+            order=s.order.model_dump() if s.order else None,
+            events=[e.model_dump() for e in s.store.list_events(call_id=s.call_id)]
+            + [e.model_dump() for e in s.store.list_events(retailer_id=sc.retailer_id) if e.call_id is None],
+            turns=s.turns(), log=s.transcript,
+            tool_errors=[{"name": e["name"], "error": e["result"].get("error")} for e in s.transcript
+                         if e["kind"] == "tool" and not e["result"].get("ok")],
+            guard_violations=violations,
+            language_switches=[e for e in s.transcript if e["kind"] == "language_switch"], usage=dict(s.usage))
+        for check in sc.checks:
+            try:
+                msg = check(fs)
+            except Exception as e:  # a crashing check is a failed check, never a crashed suite
+                msg = f"check error: {type(e).__name__}: {e}"
+            if msg:
+                fs.failures.append(msg)
+        if violations:
+            fs.failures.append(f"guard violations: {violations}")
+        hard = [e for e in fs.tool_errors if e["error"] in ("UNKNOWN_TOOL", "BAD_ARGUMENTS")]
+        if hard:
+            fs.failures.append(f"malformed tool calls: {hard}")
+        return fs
+    finally:
+        s.conn.close()   # before the temp directory is removed (Windows keeps open files locked)
 
 
 def main() -> None:
