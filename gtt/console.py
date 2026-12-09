@@ -33,7 +33,7 @@ from gtt import config
 from gtt.agent.llm import LLMError, LLMProvider, get_provider
 from gtt.agent.orchestrator import Agent
 from gtt.agent.session import CallSession
-from gtt.agent.tools import _cart_view, end_call
+from gtt.agent.tools import cart_view, end_call
 from gtt.brain.brief import build_brief
 from gtt.data.load import connect
 from gtt.dialler import Dialler, DialResult
@@ -83,9 +83,17 @@ class LiveCall:
                  for e in transcript if e["kind"] == "turn"]
         tools = [{"name": e["name"], "ok": bool(e["result"].get("ok")), "error": e["result"].get("error")}
                  for e in transcript if e["kind"] == "tool"]
+        # Never the call's own connection: the agent uses it in the request thread while this runs in the feed
+        # thread, and interleaved queries on one SQLite connection return wrong rows or none (D-35).
+        conn = connect(s.db_path)
+        try:
+            repo = Repo(conn=conn)
+            brief = build_brief(repo, s.retailer_id, view, Store(conn)).model_dump(exclude_none=True)
+            cart = cart_view(repo, s.cart)
+        finally:
+            conn.close()
         return {**self.summary(), "identity_verified": s.identity_verified, "dial": self.dial.model_dump(),
-                "brief": build_brief(s.repo, s.retailer_id, view, s.store).model_dump(exclude_none=True),
-                "cart": _cart_view(s), "transcript": turns, "tools": tools[-30:],
+                "brief": brief, "cart": cart, "transcript": turns, "tools": tools[-30:],
                 "order": s.order.model_dump(mode="json") if s.order else None, "usage": s.usage}
 
 

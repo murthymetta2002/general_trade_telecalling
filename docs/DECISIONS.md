@@ -389,6 +389,25 @@ Every significant decision in this project goes here: what we chose, why, what i
   - An event bus or pushing directly from the tools (couples the agent to the UI; D-27 rejected it too).
   - A longer push interval (slower updates; it doesn't stop the leak).
 
+## D-35 · A SQLite connection belongs to one thread of work: the console renders with its own connection
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - `LiveCall.state()`, which the WebSocket feed and `GET /calls/{id}` call from their own threads, opens a short-lived connection to the call's database for the retailer brief and cart pricing. It never touches `session.conn`.
+  - `tools.cart_view(repo, cart)` prices a *copy* of the cart lines through any repository.
+  - General rule: a session's connection is used only by the thread running that call's turns.
+- **Why:**
+  - The hosted demo's browser test (D-33) saw a call end with the agent's technical-failure apology. Cause: `NotFound: Retailer 'R003' not found`, for a retailer that had answered two turns earlier.
+  - The feed rendered the call on the agent's connection while the agent was mid-turn. Interleaved queries on one SQLite connection returned other queries' rows, or none.
+  - The bug reproduced locally in 15 of 15 calls with two pollers running; 0 of 15 after the fix.
+  - It existed since the console was built (#39). The fast laptop and the API-level tests never overlapped a snapshot with a turn closely enough to see it.
+- **Trade-offs:**
+  - One extra connection per rendered snapshot; an open/close costs well under a millisecond with SQLite.
+  - The view may show the state a few milliseconds behind the agent, which the next push corrects.
+- **Rejected:**
+  - Holding the call's lock while rendering: it would freeze the live view for a whole agent turn, which can be seconds with an LLM.
+  - Making the session connection thread-safe with a lock around every query: it touches every tool and the repository for no gain.
+
 ---
 
 ## How to add a decision

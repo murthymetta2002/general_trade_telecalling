@@ -187,3 +187,34 @@ def test_console_has_no_favicon_request():
     from pathlib import Path
     html = (Path(__file__).resolve().parent.parent / "gtt" / "static" / "console.html").read_text(encoding="utf-8")
     assert '<link rel="icon" href="data:,">' in html
+
+
+def test_live_view_never_shares_the_calls_db_connection(db_path, tmp_path, monkeypatch):
+    """D-35: the feed rendered the call on the agent's own SQLite connection from another thread; on the hosted
+    demo every call that the console was watching crashed mid-turn ("Retailer 'R003' not found")."""
+    import threading
+    from gtt.agent.rules import RuleBasedProvider
+    p = tmp_path / "race.db"
+    shutil.copy(db_path, p)
+    monkeypatch.setattr(config, "DB_PATH", p)
+    errors = []
+    for _ in range(5):
+        mgr = console.CallManager(provider_factory=RuleBasedProvider, log_dir=None, export_dir=None)
+        _, call = mgr.start("TEST-0003", "15:30", None, None, "answer")
+        stop = threading.Event()
+
+        def poll():
+            while not stop.is_set():
+                try:
+                    call.state()
+                except Exception as e:  # noqa: BLE001
+                    errors.append(repr(e))
+        pollers = [threading.Thread(target=poll) for _ in range(2)]
+        [t.start() for t in pollers]
+        for line in ("Haan main hi hoon", "Haan", "Parachute 500 ml ke 10 aur Nihar 200 ml ke 5", "Nihar hata do"):
+            call.agent.respond(line)
+        stop.set()
+        [t.join() for t in pollers]
+        assert call.session.outcome != "TECH_FAILURE", call.session.transcript[-3:]
+        assert list(call.session.cart.lines) == ["P001"]
+    assert not errors, errors[:3]
