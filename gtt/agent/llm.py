@@ -4,7 +4,9 @@ Provider-neutral messages:
   {"role": "user", "text": str}
   {"role": "assistant", "text": str, "tool_calls": [{"id", "name", "args"}], "raw": <provider object>}
   {"role": "tool", "results": [{"id", "name", "result": dict}]}
-Providers: GeminiProvider (google-genai, default), ScriptedProvider (deterministic test double).
+Providers: GeminiProvider (google-genai), RuleBasedProvider (no LLM, no key: gtt.agent.rules, D-30),
+ScriptedProvider (deterministic test double). GTT_LLM_PROVIDER=auto (default) picks Gemini when GEMINI_API_KEY
+is set and the rule-based agent otherwise.
 Every call has a timeout; HTTP 429/5xx are retried with exponential backoff (NFR-05, NFR-17).
 """
 from __future__ import annotations
@@ -153,12 +155,30 @@ class FaultInjectingProvider:
             raise LLMError("Injected fault: LLM unavailable (GTT_FAULT=llm)")
         return self.inner.generate(system, messages, tools)
 
+    def for_session(self, session) -> "FaultInjectingProvider":
+        bind = getattr(self.inner, "for_session", None)
+        if bind is None:
+            return self
+        wrapped = FaultInjectingProvider(bind(session), self.after)
+        return wrapped
+
+
+def resolve_provider_name(name: str | None = None) -> str:
+    """auto -> gemini when a key is configured, else rules (works with no API key at all)."""
+    name = (name or config.LLM_PROVIDER or "auto").strip().lower()
+    if name == "auto":
+        return "gemini" if config.GEMINI_API_KEY else "rules"
+    return name
+
 
 def get_provider(name: str | None = None) -> LLMProvider:
     import os
-    name = name or config.LLM_PROVIDER
+    name = resolve_provider_name(name)
     if name == "gemini":
         provider: LLMProvider = GeminiProvider()
+    elif name == "rules":
+        from gtt.agent.rules import RuleBasedProvider
+        provider = RuleBasedProvider()
     else:
         raise LLMError(f"Unknown LLM provider {name!r}")
     fault = os.getenv("GTT_FAULT", "")

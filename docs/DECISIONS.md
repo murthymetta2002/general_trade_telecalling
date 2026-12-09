@@ -272,6 +272,31 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Trade-offs:** The affirmative list is a closed word list across languages; an unlisted "yes" gets one extra ask, which is safer than a wrong order. Same-turn read-back plus confirm is now refused even when the retailer really did say yes before.
 - **Rejected:** Persisting before confirming (needs a second state in the order store). Locking the call for console snapshots (would stall the live view for a whole LLM turn).
 
+## D-30 · Rule-based mode: every functional requirement works with no API key; the LLM is an upgrade
+**Status:** Accepted · 2026-12-09
+
+- **Decision:** Add a deterministic, rule-based conversation engine (`gtt/agent/rules/`), with these parts and settings:
+  - **`RuleBasedProvider`:** implements the existing `LLMProvider` interface, so the Agent, the guarded tools, logging, metrics, the console, the CLI, the eval harness and the voice pipeline need no changes. It has three parts: a keyword and pattern NLU (`nlu.py`), a state-machine dialogue manager whose turns are generators that yield tool calls (`manager.py`), and one template set per language for 11 languages (`nlg.py`).
+  - **Provider selection:** `GTT_LLM_PROVIDER=auto` is now the default. It uses Gemini when `GEMINI_API_KEY` is set and rules otherwise; `rules` or `gemini` forces one.
+  - **Per-call state:** each call gets its own provider instance (`for_session`), so a shared provider object never mixes up calls.
+  - **Report sections:** rule-mode eval results go in their own report sections (`scenarios-rules`, `metrics-rules`, `sweep-rules`), so LLM results can sit beside them later.
+- **Why:** The user asked for the complete functional requirements in rule mode before LLM work (2026-12-09). No key is set on the dev machine, so the agent, eval and demo were blocked. A deterministic agent is also:
+  - a reliable demo fallback when the free tier returns 429s (NFR-05, NFR-17);
+  - a regression oracle for the tool layer.
+
+  Keeping the business rules in the tools (D-02) is what makes this cheap: the rule engine only decides *which tool to call and what to say*. Stock caps, pricing, read-back with a later yes, identity gating and DNC are enforced exactly as in LLM mode. Result: 31/31 scenario cards and an 11-language sweep pass with no key, in CI on 3 OSes.
+- **Trade-offs:**
+  - **Understanding:** it understands only phrasings in its lexicons. Unusual wording gets "sorry, I didn't get that", and after 3 misses the agent books a callback instead of looping.
+  - **Fixed wording:** the replies are template-fixed rather than natural.
+  - **Translation quality:** the non-Hindi templates and lexicons are romanised and machine-written, so they need a native-speaker review (follow-up).
+  - **Spoken numbers:** in the 8 other languages, only digits and English/Hindi number words are understood, not each language's own number words. Indic STT normally emits digits.
+  - **Coverage:** the 31 cards are scripted, so they test the phrasings in the cards. The NLU table test (90+ utterances) and the sweep widen that, but an LLM still generalises better.
+- **Rejected:**
+  - A separate rule-based Agent class (it would duplicate the orchestrator, logging and degradation paths).
+  - An intent-classifier model such as a small local transformer (a new dependency, a model download, and not deterministic across platforms).
+  - Making rules the default even when a key exists (the brief asks for something better than an IVR; the LLM stays the primary experience).
+  - Letting rule mode bypass the tools for speed (it would create a second place where business rules live).
+
 ---
 
 ## How to add a decision

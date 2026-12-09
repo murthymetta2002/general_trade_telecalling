@@ -39,7 +39,10 @@ AFFIRMATIVES = {"yes", "yeah", "yep", "ya", "yup", "haan", "han", "haa", "ha", "
                 "thik", "sahi", "bilkul", "correct", "right", "sure", "confirm", "confirmed", "done", "kardo",
                 "bhej", "bhejdo", "proceed", "aam", "aamam", "sari", "seri", "avunu", "avnu", "houdu", "haudu",
                 "hoy", "ho", "hoyi", "हाँ", "हां", "हा", "जी", "ठीक", "सही", "बिल्कुल", "बिलकुल", "भेज", "करो",
-                "हो", "होय", "ஆம்", "சரி", "అవును", "సరే", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി", "হ্যাঁ", "ঠিক", "હા", "ઠીક"}
+                "हो", "होय", "ஆம்", "சரி", "అవును", "సరే", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി", "হ্যাঁ", "ঠিক", "હા", "ઠીક",
+                # romanised yes in the other dataset languages, as STT and the rule engine produce them (#60)
+                "aama", "aamaa", "sare", "athe", "sheri", "shari", "chalel", "barabar", "hyan", "hau",
+                "हय", "ହଁ", "হয়", "चालेल"}
 LANGUAGES = ["Hindi", "English", "Tamil", "Gujarati", "Marathi", "Telugu", "Kannada", "Malayalam", "Bengali",
              "Odia", "Assamese"]
 
@@ -131,7 +134,8 @@ def _clarify(s: CallSession, key: str, line) -> dict:
         return fail("CLARIFICATION_FAILED", "Skip this item; tell the retailer a representative will confirm it.",
                     guidance=d.guidance)
     return fail(line.status, line.question or "Please clarify.", text=line.text,
-                candidates=[c.model_dump() for c in line.candidates], qty_heard=line.qty, unit_heard=line.unit)
+                candidates=[c.model_dump() for c in line.candidates], qty_heard=line.qty, unit_heard=line.unit,
+                sku_id=line.sku_id)
 
 
 def _resolve_sku(s: CallSession, product: str | None, sku_id: str | None, in_cart: bool = False):

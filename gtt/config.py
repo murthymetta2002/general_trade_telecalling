@@ -23,5 +23,5 @@ REFERENCE_DATE = date.fromisoformat(os.getenv("GTT_REFERENCE_DATE", "2026-11-20"
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
 LLM_MODEL = os.getenv("GTT_LLM_MODEL", "gemini-2.5-flash")
-LLM_PROVIDER = os.getenv("GTT_LLM_PROVIDER", "gemini")
+LLM_PROVIDER = os.getenv("GTT_LLM_PROVIDER", "auto")  # auto | gemini | rules (D-30)
 SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")

@@ -44,7 +44,8 @@ APOLOGY = {
 class Agent:
     def __init__(self, session: CallSession, provider: LLMProvider):
         self.s = session
-        self.llm = provider
+        bind = getattr(provider, "for_session", None)
+        self.llm = bind(session) if bind else provider   # per-call state (rule-based provider, D-30)
         self.messages: list[dict] = []
         self.s.log("agent_config", provider=provider.name, model=provider.model, prompt_version=PROMPT_VERSION)
 
