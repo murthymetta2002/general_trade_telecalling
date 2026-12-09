@@ -83,6 +83,7 @@ flowchart LR
 | **Speech-to-text** (planned) | #33 | Indic and code-mixed speech to text, with confidence | Sarvam Saaras is built for Indian languages and code-mixing. The language code comes from `Preferred_Language` and is not auto-detected, because short Assamese is detected as Bengali (D-19) | Auto-detect for switches to Hindi or English; low confidence triggers a clarifying question (#35) |
 | **Text-to-speech** (planned) | #33 | Replies in the retailer's language | Sarvam Bulbul covers 10 Indian languages plus English | Assamese voice not confirmed (#52). Fallback: another vendor's `as-IN` voice, or offer Hindi or English and log it |
 | **LLM** | `gtt/agent/llm.py` | Understand, choose tools, word replies | Gemini Flash-class model through the AI Studio key: fast enough for voice, native function calling. Behind a `LLMProvider` interface (D-06, D-23) | Any provider behind the same interface. Every call has a timeout, and 408/429/5xx are retried with backoff. If all fail, the call degrades gracefully (below) |
+| **Rule-based agent** | `gtt/agent/rules/` | The same call with no LLM and no key: keyword NLU in 11 languages, a state-machine dialogue manager, per-language templates | Implements the `LLMProvider` interface, so everything else is shared; chosen automatically when no `GEMINI_API_KEY` is set (D-30) | It is itself the fallback for the LLM. Unrecognised input gets one "didn't get that"; 3 misses book a callback |
 | **Orchestrator** | `gtt/agent/orchestrator.py` | Turn loop: prompt + state → LLM → tools → reply. At most 8 tool rounds per turn | Text first, voice on top: the CLI, the eval harness and voice share one code path (D-03) | `_degrade()`: apologise in the retailer's language, log `TECH_FAILURE`, schedule a callback, end the call. Never a silent hang-up |
 | **Prompt** | `gtt/agent/prompt.py` | Persona, call flow, rules; a state JSON every turn | Versioned (`PROMPT_VERSION`) and logged per call, so eval results map to a prompt | — |
 | **Tools** | `gtt/agent/tools.py` | The **only** way the LLM reads data or changes state. Errors come back as speakable codes, not exceptions | Guardrails live in code (D-02). An unexpected exception becomes `INTERNAL_ERROR` and the call continues | — |
@@ -97,6 +98,20 @@ flowchart LR
 | **Store and API** | `gtt/store.py`, `gtt/api.py` | Events (callback, complaint, escalation, DNC, insight, no-answer, …), orders, plan, dial | FastAPI gives OpenAPI docs at `/docs` for the OMS team | — |
 | **Data** | `gtt/data/` | Workbook → SQLite; typed repository; data-quality report | SQLite: zero setup, one file, fine for 100 retailers (D-07). Reload never drops runtime tables | Postgres at scale ([scale.md](scale.md)) |
 | **Evaluation** | `gtt/eval/` | Scenario runner (scripted and LLM-played retailers), final-state checks, transcript guard | Judges the order JSON and events, not wording (D-15) | — |
+
+## Two agent modes: LLM and rule-based (D-30)
+
+| | LLM mode (`gemini`) | Rule mode (`rules`) |
+|---|---|---|
+| When | `GEMINI_API_KEY` set (`GTT_LLM_PROVIDER=auto`, the default) | No key, or `GTT_LLM_PROVIDER=rules` |
+| Understanding | The model reads any phrasing | `nlu.py`: lexicons for intents, times, dates; items and quantities through `gtt/orders/understand.py`, the same parser the tools use |
+| Deciding what to do | The model picks tools from the prompt's call flow | `manager.py`: GREET → ASK_TIME → STOCK → ORDER → READ_BACK, plus a `pending` slot for the question just asked |
+| Wording | Generated, mirrors the retailer | `nlg.py` templates, ≤ 25 words, one question per turn |
+| Business rules | **Tools** (stock, price, read-back + later yes, identity, DNC) | **The same tools**, unchanged |
+| Cost | Tokens per turn | Zero tokens |
+| Verified by | `pytest -m live`, `python -m gtt.eval.run --provider gemini` | `tests/test_rules_*.py`, `python -m gtt.eval.run --provider rules`, `python -m gtt.eval.sweep` (in CI) |
+
+Each turn in rule mode is a Python generator: it yields tool calls, the orchestrator runs them through `run_tool()` exactly as for the LLM, and the results are sent back into the generator. Logs, metrics, the console and the degradation path see no difference between the modes.
 
 ## One turn, end to end
 

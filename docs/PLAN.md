@@ -164,4 +164,4 @@ Critical path: data → order service → tools → text agent → voice → eva
 
 ## 10. How work is tracked
 
-The GitHub repo has 8 epics (parent issues) with user stories as sub-issues. Every story has testable acceptance criteria, the dataset scenarios it must pass (CSxx), a milestone, priority and size, and `Blocked by #N` dependencies. A story is closed only when its acceptance criteria are checked and the linked scenarios pass in the eval harness.
+The GitHub repo has 9 epics (parent issues; E9 #55, added 2026-12-09, is the rule-based mode that runs every functional requirement with no API key, D-30) with user stories as sub-issues. Every story has testable acceptance criteria, the dataset scenarios it must pass (CSxx), a milestone, priority and size, and `Blocked by #N` dependencies. A story is closed only when its acceptance criteria are checked and the linked scenarios pass in the eval harness.

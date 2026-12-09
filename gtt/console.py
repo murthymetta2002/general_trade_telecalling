@@ -60,7 +60,8 @@ class LiveCall:
         s = self.session
         return {"call_id": s.call_id, "retailer_id": s.retailer_id, "retailer_name": s.retailer.retailer_name,
                 "language": s.language, "ended": s.ended, "outcome": s.outcome, "busy": self.busy,
-                "cart_status": s.cart.status, "cart_version": s.cart.version}
+                "cart_status": s.cart.status, "cart_version": s.cart.version,
+                "agent": getattr(self.agent.llm, "name", "?")}   # "rules" (no key, D-30) or "gemini"
 
     def state(self) -> dict:
         """Snapshot for the UI. The agent thread mutates the session while it holds `lock` for a whole LLM turn,

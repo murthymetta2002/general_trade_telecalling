@@ -112,3 +112,8 @@ def test_unknown_product_does_not_inherit_earlier_product(repo):
 @pytest.mark.parametrize("text", ["20", "200 ml ke 10", "do aur"])
 def test_bare_quantity_still_inherits_context(repo, text):
     assert interpret(text, repo, "R003", context="Parachute")[0].status != "PRODUCT_NOT_FOUND"
+
+
+def test_devanagari_do_is_two_unless_it_follows_a_verb(repo):
+    assert interpret("पैराशूट 500 ml के दो", repo, "R003")[0].qty == 2
+    assert interpret("पैराशूट 500 ml के 12 भेज दो", repo, "R003")[0].qty == 12

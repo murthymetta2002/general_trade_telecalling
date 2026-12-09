@@ -183,7 +183,8 @@ function renderCall() {
   if (!c) return;
   $('callhead').innerHTML = `${esc(c.retailer_name)} · ${esc(c.language)} · ${c.ended ? `<span class="tag">${c.outcome || 'ENDED'}</span>`
     : c.busy ? '<span class="tag warn">agent thinking…</span>' : '<span class="tag ok">live</span>'}
-    ${c.identity_verified ? '<span class="tag ok">identity verified</span>' : '<span class="tag">identity not verified</span>'}`;
+    ${c.identity_verified ? '<span class="tag ok">identity verified</span>' : '<span class="tag">identity not verified</span>'}
+    <span class="tag" title="rules = deterministic agent, no API key (D-30); gemini = LLM agent">agent: ${esc(c.agent || '?')}</span>`;
   const tr = $('transcript');
   const atBottom = tr.scrollHeight - tr.scrollTop - tr.clientHeight < 40;
   tr.innerHTML = c.transcript.map(t => `<div class="msg ${t.role}"><div class="who">${t.role === 'agent' ? 'AGENT' : 'RETAILER'}${
