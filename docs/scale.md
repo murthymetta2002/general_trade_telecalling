@@ -112,7 +112,7 @@ Each one is a variable in the script, and the pilot replaces each with a measure
 
 | Risk | Mitigation |
 |---|---|
-| LLM quota or outage in the evening peak | Provisioned throughput; second provider behind the same interface; graceful degrade to a callback (already built) |
+| LLM quota or outage in the evening peak | Provisioned throughput; second provider behind the same interface; the **rule-based agent** (no LLM, zero tokens, D-30) takes routine reorder calls when the LLM is unavailable; graceful degrade to a callback (already built) |
 | Stock changes between the snapshot and the call | Live DMS feed; reserve at confirmation; re-validate before confirm (already done against the snapshot) |
 | Regulatory (TRAI/DLT, DND) | Registered headers, DND scrub before planning, calling windows enforced by the dialler, AI disclosure at the start of the call |
 | Language quality uneven (e.g. Assamese TTS) | Per-language go/no-go; Hindi or English fallback offered, never forced |

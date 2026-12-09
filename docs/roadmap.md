@@ -105,6 +105,6 @@ flowchart LR
 | Retailer trust: "I don't want to talk to a machine" | Low connect and order rates | Disclose AI honestly; instant human handover; WhatsApp summary; measure by cohort and keep humans for retailers who opt out |
 | Mishearing a SKU or quantity | Wrong orders, returns | Read-back + explicit yes (built); WhatsApp written confirmation; ASR-confidence clarification; QA sampling |
 | Regulatory change (TRAI, DPDP rules) | Calls paused | Compliance owner; rules in the dialler config; consent records |
-| Vendor dependence (speech, LLM) | Outage or price change | Provider interfaces already in place; second vendor per layer; self-hosting option at scale |
+| Vendor dependence (speech, LLM) | Outage or price change | Provider interfaces already in place; the rule-based agent runs every call flow with no LLM (D-30); second vendor per layer; self-hosting option at scale |
 | Field sales sees the agent as a threat | Low adoption, escalations ignored | Position as handling routine reorders so representatives spend time on new outlets, schemes and problem calls; share the insight events with them |
 | Learned recommendations push volume and hurt the retailer | Overstock, returns, lost goodwill | Clamp to cycle-based need; holdout tests on sell-through, not just order size |
