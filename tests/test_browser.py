@@ -78,6 +78,18 @@ def fresh(server, db_path, tmp_path, monkeypatch):
     manager = console.CallManager(provider_factory=RuleBasedProvider, log_dir=tmp_path / "logs",
                                   export_dir=tmp_path / "orders")
     monkeypatch.setattr(console, "manager", manager)
+    # the app must read both at request time (it does: console's handlers use the module-level `manager`, the API
+    # reads config.DB_PATH per request). Prove it against the running server before the test relies on it.
+    import httpx
+
+    class Probe:   # a stand-in call: if the server lists it, the server is using THIS test's manager
+        def summary(self):
+            return {"call_id": "__probe__"}
+    manager.calls["__probe__"] = Probe()
+    try:
+        assert httpx.get(server + "/calls", timeout=5).json() == [{"call_id": "__probe__"}]
+    finally:
+        del manager.calls["__probe__"]
     return manager
 
 
@@ -102,7 +114,19 @@ def page(browser, server, fresh, request):
     pg = ctx.new_page()
     errors: list[str] = []
     pg.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
-    pg.on("console", lambda m: errors.append(f"console.{m.type}: {m.text}") if m.type == "error" else None)
+    # Chromium also logs every 4xx/5xx as console.error "Failed to load resource"; an expected refusal is not a page
+    # bug, so those are left to the tests' own assertions. Script errors and other console errors still fail.
+    pg.on("console", lambda m: errors.append(f"console.{m.type}: {m.text}")
+          if m.type == "error" and not m.text.startswith("Failed to load resource") else None)
+    # in-page clock for the cart budget: when the browser receives the /say response (see say_and_time_cart)
+    pg.add_init_script("""
+      window.__sayDoneAt = null;
+      const _fetch = window.fetch;
+      window.fetch = async (...args) => {
+        const r = await _fetch(...args);
+        if (String(args[0]).endsWith('/say')) window.__sayDoneAt = performance.now();
+        return r;
+      };""")
     pg.goto(server + "/")
     expect(pg.locator("#queue tbody tr").first).to_be_visible(timeout=15000)
     yield pg
@@ -117,8 +141,9 @@ def page(browser, server, fresh, request):
 
 # ---------------------------------------------------------------- helpers
 def dial(page, contact: str):
+    """Dial a contact id with the button next to the contact box (it dials whatever the box holds)."""
     page.fill("#contact", contact)
-    page.locator("#queue button", has_text="Dial").first.click()
+    page.locator("#contact + button").click()
 
 
 def say(page, text: str) -> None:
@@ -132,21 +157,24 @@ def say(page, text: str) -> None:
                            timeout=10000)
 
 
-def say_and_time_cart(page, text: str, cart_check) -> float:
-    """Send a reply and return the ms from the server's reply (POST /say done) to the cart panel showing the change.
-    `cart_check(cart_text) -> bool` says when the panel shows it."""
+def say_and_time_cart(page, text: str, has: list[str], has_not: tuple[str, ...] = ()) -> float:
+    """Send a reply; return the ms from the browser receiving the POST /say response to the cart panel showing the
+    change, both measured IN THE PAGE with performance.now() (a MutationObserver on the cart), so Playwright's own
+    round-trips and polling are not counted. If the live push lands before the response, the delay is 0."""
     expect(page.locator("#saytext")).to_be_enabled(timeout=10000)
+    page.evaluate("""([has, hasNot]) => {
+        window.__sayDoneAt = null; window.__cartAt = null;
+        const cart = document.getElementById('cart');
+        const ok = () => { const t = cart.innerText;
+                           return has.every(s => t.includes(s)) && hasNot.every(s => !t.includes(s)); };
+        const obs = new MutationObserver(() => { if (window.__cartAt === null && ok()) {
+            window.__cartAt = performance.now(); obs.disconnect(); } });
+        obs.observe(cart, {childList: true, subtree: true, characterData: true});
+    }""", [has, list(has_not)])
     page.fill("#saytext", text)
-    with page.expect_response(lambda r: r.url.endswith("/say") and r.request.method == "POST", timeout=10000) as resp:
-        page.click("#saybtn")
-    assert resp.value.ok
-    t0 = time.perf_counter()
-    deadline = t0 + 5
-    while time.perf_counter() < deadline:
-        if cart_check(page.locator("#cart").inner_text()):
-            return (time.perf_counter() - t0) * 1000
-        page.wait_for_timeout(20)
-    raise AssertionError(f"cart never showed the change; it shows: {page.locator('#cart').inner_text()!r}")
+    page.click("#saybtn")
+    page.wait_for_function("window.__cartAt !== null && window.__sayDoneAt !== null", timeout=10000)
+    return page.evaluate("Math.max(0, window.__cartAt - window.__sayDoneAt)")
 
 
 def open_order(page):
@@ -168,9 +196,9 @@ def test_dial_from_the_queue_opens_the_call_with_greeting_and_agent_badge(page):
 
 def test_cart_shows_add_update_and_remove_within_one_second_of_the_reply(page):
     open_order(page)
-    ms_add = say_and_time_cart(page, "Parachute 500 ml ke 10 aur Nihar 200 ml ke 5", lambda c: "Nihar" in c)
-    ms_update = say_and_time_cart(page, "Parachute 15 kar do", lambda c: "15 piece" in c)
-    ms_remove = say_and_time_cart(page, "Nihar hata do", lambda c: "Nihar" not in c and "Parachute" in c)
+    ms_add = say_and_time_cart(page, "Parachute 500 ml ke 10 aur Nihar 200 ml ke 5", ["Nihar", "Parachute"])
+    ms_update = say_and_time_cart(page, "Parachute 15 kar do", ["15 piece"])
+    ms_remove = say_and_time_cart(page, "Nihar hata do", ["Parachute"], has_not=("Nihar",))
     assert max(ms_add, ms_update, ms_remove) < CART_BUDGET_MS, (ms_add, ms_update, ms_remove)
 
 
@@ -195,14 +223,16 @@ def test_full_order_lands_in_the_orders_tab_and_downloads_as_schema_valid_json(p
 
 
 def test_events_tab_shows_a_callback_live_without_reloading(page):
+    """The Events tab stays open (never clicked again) while the call books a callback: the row must arrive by the
+    live push. The list is checked loaded and CALLBACK-free first, so the negative check is not vacuous."""
     page.click("#tab-events")
-    expect(page.locator("#pane")).not_to_contain_text("CALLBACK")       # fresh database: none before this call
+    expect(page.locator("#pane table")).to_be_visible(timeout=5000)
+    expect(page.locator("#pane")).not_to_contain_text("CALLBACK")
     dial(page, "TEST-0003")
     expect(page.locator("#callhead")).to_contain_text("Friends Provisions", timeout=5000)
     say(page, "Haan main hi hoon")
     say(page, "Abhi busy hoon, shaam 5 baje call karna")
-    page.click("#tab-events")
-    expect(page.locator("#pane")).to_contain_text("CALLBACK", timeout=3000)
+    expect(page.locator("#pane")).to_contain_text("CALLBACK", timeout=3000)    # no click: the push rendered it
     expect(page.locator("#pane")).to_contain_text("R003")
 
 

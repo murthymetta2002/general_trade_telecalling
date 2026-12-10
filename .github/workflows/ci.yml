@@ -92,8 +92,18 @@ jobs:
           GTT_REQUIRE_BROWSER: "1"      # a missing browser fails the job instead of skipping every test
         run: |
           python -m pytest -m browser -q -rs --junitxml=browser-junit.xml
-          # belt and braces: the job must have actually run browser tests
-          python -c "import xml.etree.ElementTree as E; s=E.parse('browser-junit.xml').getroot(); s=s if s.tag=='testsuite' else s[0]; n=int(s.get('tests'))-int(s.get('skipped'))-int(s.get('failures'))-int(s.get('errors')); print(n, 'browser tests passed'); assert n >= 10"
+          # every collected browser test must have passed: none silently skipped, none quietly deselected
+          python - <<'PY'
+          import subprocess, sys, xml.etree.ElementTree as E
+          out = subprocess.run([sys.executable, "-m", "pytest", "-m", "browser", "--collect-only", "-q"],
+                               capture_output=True, text=True).stdout
+          collected = sum(1 for line in out.splitlines() if "::" in line)
+          s = E.parse("browser-junit.xml").getroot()
+          s = s if s.tag == "testsuite" else s[0]
+          passed = int(s.get("tests")) - int(s.get("skipped")) - int(s.get("failures")) - int(s.get("errors"))
+          print(f"{passed} of {collected} collected browser tests passed")
+          assert collected > 0 and passed == collected
+          PY
 
       - name: Screenshots of failures
         if: failure()
