@@ -532,6 +532,28 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Forcing the LLM through `add_item` so the tool raises every clarification (an extra round-trip, and it penalises an agent that sees the ambiguity itself).
   - Matching the persona retailer's words with fuzzy text (brittle).
 
+## D-43 · A wrong-person call is always recorded, in code; the price guard never reads an order id as rupees
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - **Safety net in `end_call`:** if the call is ending unverified, with no outcome yet, and the model's outcome text says wrong person, wrong number, not the owner, padosi or neighbour, the tool records a WRONG_PERSON event itself and sets the outcome. It never overrides a verified identity or another outcome.
+  - **Prompt `2026-12-10.8`:** the first reply is only the identity question, and a non-retailer must get `verify_identity(is_retailer=false)` before goodbye.
+  - **Hallucination guard:** "₹" is only a prefix. A number counts as rupees after "rupaye / rupees / rs", and a number that is part of an id (`ORD-…-0001`) never does.
+- **Why:** Three more full DeepSeek runs on prompt `.7` scored 31/31, 30/31, 30/31.
+  - **CS15 (run 7):** a neighbour answered. The agent apologised and closed correctly but never called `verify_identity(false)`, so no WRONG_PERSON event was recorded. That record is what tells ops that a number doesn't reach the retailer (FR-24). It had also asked a stock question before identity.
+  - **CS17 (run 8):** the guard read "0001, ₹" in "ORD-20261120-0001, ₹2720" as a rupee amount. It was a false alarm; the agent's figures were right.
+
+  The prompt can make a skip rarer but not impossible, so the record that matters for operations is guaranteed in code (D-02).
+- **Trade-offs:** The safety net matches outcome *text* the model writes, so a model that closes a wrong-person call with an unrelated label would still slip through. It catches the observed failure and its common phrasings without ever firing on a verified call.
+- **Rejected:** Recording WRONG_PERSON for every unverified call that ends (a busy owner who hung up before confirming would be mislabelled).
+- **Addendum (prompt `2026-12-10.9`):** Runs 9–11 scored 31/31, 29/31 and 31/31. Across runs 6–11, 4 of 186 card runs failed, each a different card (model variance).
+  - **CS13:** the agent stopped to confirm an already-clear "10", so the tool never reported the stock cap.
+  - **OB6:** a competitor's "1+1 free" was escalated but not logged as market insight.
+
+  New rules: a clear product and quantity go straight to `add_item` (the tool reports limits); any competitor offer or stocked-up remark is logged with `log_market_insight` first, in that turn. CS13, OB6, CS19, CS09 and CS12 pass live.
+
+---
+
 ## How to add a decision
 Copy this template, use the next number, and add the line to the summary in README if it's significant.
 
