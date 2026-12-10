@@ -412,7 +412,7 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Making the session connection thread-safe with a lock around every query: it touches every tool and the repository for no gain.
 
 ## D-36 · Gemini on a new free-tier key: gemini-3.1-flash-lite by default, throttled, with real retries
-**Status:** Accepted (model choice provisional) · 2026-12-10
+**Status:** Model choice superseded by D-39; the limiter, retries and prompt fix still apply · 2026-12-10
 
 - **Decision:**
   - **Default model:** `GTT_LLM_MODEL` defaults to `gemini-3.1-flash-lite`.
@@ -433,6 +433,25 @@ Every significant decision in this project goes here: what we chose, why, what i
   - `gemini-3.5-flash` as default (better on paper, but its free daily quota ran out almost immediately).
   - Waiting out 60 s rate limits during a live call (a retailer won't hold the line in silence).
   - Treating every exception as retryable (an auth or bad-request error would just repeat).
+
+## D-39 · The agent's LLM is DeepSeek V4.1 Flash on OpenCode Zen, strictly
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - A new `OpenCodeProvider` calls OpenCode Zen's OpenAI-compatible chat-completions API with the model **pinned to `deepseek-v4.1-flash`**. Any other model name is refused, even one set through `GTT_LLM_MODEL`.
+  - `GTT_LLM_PROVIDER=auto` selects it when `OPENCODE_API_KEY` is set, and rules (D-30) otherwise. Gemini stays in the code but runs only when `GTT_LLM_PROVIDER=gemini` is set explicitly.
+  - Base URL: `https://opencode.ai/inference/openai/v1` (from the OpenCode Zen docs), overridable with `OPENCODE_BASE_URL`.
+  - The provider replays assistant messages exactly as returned, including `reasoning_content`, so a thinking model keeps its context across tool rounds.
+  - Unparseable tool arguments become a `BAD_ARGUMENTS` tool error rather than a crash.
+  - It reuses the D-36 limiter and retry rules: 429 waits honour Retry-After up to the cap, network blips are retried, 401/403/404 are not.
+- **Why:** The user directed (2026-12-10) "use strictly the DeepSeek V4.1 Flash only", with an OpenCode key. The Gemini free tier (D-36) allowed only 5 requests per minute and a small daily cap, which made live calls and a full evaluation impractical. Pinning the model keeps the eval results, the cost model and the demo all about the same model.
+- **Trade-offs:**
+  - **Model provenance:** a third-party gateway (OpenCode) sits between us and the model. Its availability and pricing for this model can change (some listings describe time-limited free access).
+  - **Untested key:** the endpoint and model ID come from the official docs, but until the user's key is tried live, only the offline tests (a fake transport playing the API) cover the provider.
+- **Rejected:**
+  - Calling DeepSeek's own API (not the key the user has).
+  - Letting `auto` fall back to Gemini when the OpenCode key is missing (the user asked for DeepSeek only; rule mode is the no-key fallback).
+  - Adding the `openai` SDK (httpx is already a dependency and the API surface used is two fields).
 
 ---
 

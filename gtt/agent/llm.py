@@ -11,6 +11,7 @@ Every call has a timeout; HTTP 429/5xx are retried with exponential backoff (NFR
 """
 from __future__ import annotations
 
+import json
 import random
 import re
 import threading
@@ -216,19 +217,111 @@ class FaultInjectingProvider:
         return wrapped
 
 
+class ProviderHTTPError(RuntimeError):
+    """An HTTP error from an OpenAI-compatible API, carrying the status code for is_retryable()."""
+
+    def __init__(self, code: int, body: str, retry_after: str | None = None):
+        hint = f" Please retry in {retry_after}s." if retry_after and retry_after.replace(".", "").isdigit() else ""
+        super().__init__(f"HTTP {code}: {body[:500]}{hint}")
+        self.code = code
+
+
+class OpenCodeProvider:
+    """DeepSeek V4.1 Flash through OpenCode Zen's OpenAI-compatible chat-completions API (D-39).
+
+    Strictly this one model: the user chose it, and the eval results and cost model are measured against it, so a
+    stray GTT_LLM_MODEL can never silently switch the agent to something else. Tool calling uses the standard
+    OpenAI format; assistant messages are replayed exactly as returned (including any reasoning_content), so a
+    thinking model keeps its context between tool rounds."""
+    name = "opencode"
+    MODEL = "deepseek-v4.1-flash"
+
+    def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout_s: float = 30.0,
+                 temperature: float = 0.3, model: str | None = None, transport=None):
+        import httpx
+        if model and model != self.MODEL:
+            raise LLMError(f"The OpenCode provider runs only {self.MODEL!r}; got {model!r} (D-39).")
+        key = api_key or config.OPENCODE_API_KEY
+        if not key:
+            raise LLMError("OPENCODE_API_KEY is not set. Add it to .env (never to .env.example).")
+        self.model = self.MODEL
+        self.temperature = temperature
+        self.url = (base_url or config.OPENCODE_BASE_URL).rstrip("/") + "/chat/completions"
+        self.http = httpx.Client(timeout=timeout_s, transport=transport,
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+
+    @staticmethod
+    def _messages(system: str, messages: list[dict]) -> list[dict]:
+        out: list[dict] = [{"role": "system", "content": system}]
+        for m in messages:
+            if m["role"] == "user":
+                out.append({"role": "user", "content": m["text"]})
+            elif m["role"] == "assistant":
+                if isinstance(m.get("raw"), dict):
+                    out.append(m["raw"])   # exactly as the model returned it
+                else:
+                    msg: dict = {"role": "assistant", "content": m.get("text") or None}
+                    if m.get("tool_calls"):
+                        msg["tool_calls"] = [{"id": c.get("id") or f"call_{i}", "type": "function",
+                                              "function": {"name": c["name"], "arguments": json.dumps(c["args"])}}
+                                             for i, c in enumerate(m["tool_calls"])]
+                    out.append(msg)
+            elif m["role"] == "tool":
+                for r in m["results"]:
+                    out.append({"role": "tool", "tool_call_id": r.get("id") or "", "name": r["name"],
+                                "content": json.dumps(r["result"], ensure_ascii=False, default=str)})
+        return out
+
+    def generate(self, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
+        body = {"model": self.model, "temperature": self.temperature,
+                "messages": self._messages(system, messages)}
+        if tools:
+            body["tools"] = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                               "parameters": t["parameters"]}} for t in tools]
+
+        def call() -> LLMResponse:
+            LIMITER.wait()
+            r = self.http.post(self.url, json=body)
+            if r.status_code >= 400:
+                raise ProviderHTTPError(r.status_code, r.text, r.headers.get("retry-after"))
+            data = r.json()
+            msg = (data.get("choices") or [{}])[0].get("message") or {}
+            calls = []
+            for c in msg.get("tool_calls") or []:
+                fn = c.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    args = {"__unparsed_arguments__": fn.get("arguments")}   # the tool reports BAD_ARGUMENTS
+                calls.append(ToolCall(name=fn.get("name", ""), args=args if isinstance(args, dict) else {},
+                                      id=c.get("id")))
+            raw = {k: v for k, v in msg.items() if v is not None and k in ("role", "content", "tool_calls",
+                                                                            "reasoning_content")}
+            raw.setdefault("role", "assistant")
+            u = data.get("usage") or {}
+            return LLMResponse(text=(msg.get("content") or "").strip(), tool_calls=calls, raw=raw,
+                               usage={"input_tokens": u.get("prompt_tokens", 0) or 0,
+                                      "output_tokens": u.get("completion_tokens", 0) or 0})
+
+        return with_retries(call, retryable=is_retryable)
+
+
 def resolve_provider_name(name: str | None = None) -> str:
-    """auto -> gemini when a key is configured, else rules (works with no API key at all)."""
+    """auto -> opencode (DeepSeek V4.1 Flash) when OPENCODE_API_KEY is set, else rules (no key at all).
+    Gemini runs only when explicitly selected (GTT_LLM_PROVIDER=gemini): never picked automatically (D-39)."""
     name = (name or config.LLM_PROVIDER or "auto").strip().lower()
     if name == "auto":
-        return "gemini" if config.GEMINI_API_KEY else "rules"
+        return "opencode" if config.OPENCODE_API_KEY else "rules"
     return name
 
 
 def get_provider(name: str | None = None) -> LLMProvider:
     import os
     name = resolve_provider_name(name)
-    if name == "gemini":
-        provider: LLMProvider = GeminiProvider()
+    if name == "opencode":
+        provider: LLMProvider = OpenCodeProvider()
+    elif name == "gemini":
+        provider = GeminiProvider()
     elif name == "rules":
         from gtt.agent.rules import RuleBasedProvider
         provider = RuleBasedProvider()
