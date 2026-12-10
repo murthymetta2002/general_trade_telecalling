@@ -389,6 +389,28 @@ Every significant decision in this project goes here: what we chose, why, what i
   - An event bus or pushing directly from the tools (couples the agent to the UI; D-27 rejected it too).
   - A longer push interval (slower updates; it doesn't stop the leak).
 
+## D-35 · A SQLite connection belongs to one thread of work: the console renders with its own connection
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - `LiveCall.state()`, which the WebSocket feed and `GET /calls/{id}` call from their own threads, opens a short-lived connection to the call's database for the retailer brief and cart pricing. It never touches `session.conn`.
+  - `tools.cart_view(repo, cart)` prices a *copy* of the cart lines through any repository.
+  - General rule: a session's connection, repository and store are used by **one thread at a time, serialised by the call's lock**. FastAPI runs each `/say` on whichever pool thread is free, so it is not one fixed thread. Any other path (the WebSocket feed, `GET /calls/{id}`, a future endpoint) must not touch `session.conn`, `session.repo` or `session.store`. It opens its own connection to `session.db_path`, which the session pins at creation so a later change of `config.DB_PATH` can't redirect it.
+  - A locked database ("database is locked" while the agent commits) is retried briefly. If it stays locked, the last good snapshot is served rather than failing the feed or the request.
+  - `Cart.snapshot()` returns status, version and lines from one moment, so the view never shows old lines under a new version.
+- **Why:**
+  - The hosted demo's browser test (D-33) saw a call end with the agent's technical-failure apology. Cause: `NotFound: Retailer 'R003' not found`, for a retailer that had answered two turns earlier.
+  - The feed rendered the call on the agent's connection while the agent was mid-turn. Interleaved queries on one SQLite connection returned other queries' rows, or none.
+  - The bug reproduced locally in 15 of 15 calls with two pollers running; 0 of 15 after the fix.
+  - It existed since the console was built (#39). The fast laptop and the API-level tests never overlapped a snapshot with a turn closely enough to see it.
+- **Trade-offs:**
+  - One extra connection per rendered snapshot; an open/close costs well under a millisecond with SQLite.
+  - The regression test checks the invariant directly: the session's connection, repo and store are replaced by objects that fail on any use. It doesn't try to provoke the race, which was slow and could pass by luck on a fast machine.
+  - The view may show the state a few milliseconds behind the agent, which the next push corrects.
+- **Rejected:**
+  - Holding the call's lock while rendering: it would freeze the live view for a whole agent turn, which can be seconds with an LLM.
+  - Making the session connection thread-safe with a lock around every query: it touches every tool and the repository for no gain.
+
 ---
 
 ## How to add a decision

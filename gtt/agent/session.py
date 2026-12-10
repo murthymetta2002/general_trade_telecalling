@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from gtt import config
 from gtt.brain.cross_sell import CallFlags
 from gtt.brain.quantity import ShelfReport
 from gtt.data.load import connect
@@ -37,6 +38,9 @@ class CallSession:
     export_dir: Path | None = None
 
     def __post_init__(self):
+        # Pin the database this call uses: other threads (the console feed) open their own connection to the
+        # same file, and must not follow a later change of config.DB_PATH (D-35).
+        self.db_path = str(self.db_path or config.DB_PATH)
         self.conn = connect(self.db_path)
         self.repo = Repo(conn=self.conn)
         self.store = Store(self.conn)
