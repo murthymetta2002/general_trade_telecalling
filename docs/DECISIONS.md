@@ -198,7 +198,7 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Rejected:** Random UUID order IDs (harder for distributors to read out on the phone).
 
 ## D-23 · Default LLM model is a placeholder until the Day-1 spike
-**Status:** Proposed · 2026-12-09
+**Status:** Superseded by D-36 · 2026-12-09
 
 - **Decision:** `GTT_LLM_MODEL` defaults to `gemini-2.5-flash` in `.env.example`. The real choice is made when the Gemini key is available, by running the scenario suite and measuring latency (#24 spike).
 - **Why:** No key was available during the autonomous build session, so the Gemini adapter is exercised only through a scripted stand-in.
@@ -411,6 +411,29 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Holding the call's lock while rendering: it would freeze the live view for a whole agent turn, which can be seconds with an LLM.
   - Making the session connection thread-safe with a lock around every query: it touches every tool and the repository for no gain.
 
+## D-36 · Gemini on a new free-tier key: gemini-3.1-flash-lite by default, throttled, with real retries
+**Status:** Model choice superseded by D-39; the limiter, retries and prompt fix still apply · 2026-12-10
+
+- **Decision:**
+  - **Default model:** `GTT_LLM_MODEL` defaults to `gemini-3.1-flash-lite`.
+  - **Rate limiter:** `GTT_LLM_RPM` (off by default) spaces requests for free-tier keys.
+  - **Rate-limit waits:** on a 429, the provider waits as long as Google asks ("retry in N s"), up to `GTT_LLM_MAX_RETRY_WAIT`. That is 8 s by default, so a live call degrades instead of sitting silent; eval runs set it high.
+  - **Network blips:** DNS failures, reset connections and timeouts are retried. 400/401/403/404 are not.
+  - **Prompt** (`PROMPT_VERSION` 2026-12-10.1): the read-back is the confirmation question, so the agent never asks "shall I confirm?" first, and "dhanyavaad" is not a yes.
+- **Why:** The spike with the user's AI Studio key (2026-12-10) found:
+  - **D-23's model is gone:** `gemini-2.5-flash` and `-flash-lite` return 404 "no longer available to new users". The key is valid and lists the 3.x models.
+  - **Speed:** `gemini-3.1-flash-lite` answered in about 1 s and drives the tools correctly. CS01 completed end to end in Hindi: verify, stock, history-based suggestion, add, read-back, the retailer's yes, confirm, close.
+  - **Daily quota:** `gemini-3.5-flash` hit its free daily quota after a few minutes of testing.
+  - **Per-minute limit:** the free tier allows 5 requests per minute. With 2–3 requests per call turn, a turn takes 20–45 s when throttled.
+  - **Unretried blip:** a DNS failure ended a good call, because network errors weren't retryable.
+- **Trade-offs:**
+  - **Flaky pass rate:** the model is not yet reliable on the scripted cards. CS01, CS04 and CS17 failed in one throttled run, then CS01 passed fully minutes later. A proper pass-rate measurement (31 cards × several runs) needs far more quota than the free tier gives, so the model choice stays provisional.
+  - **Free-tier latency:** 20–45 s per throttled turn is unusable for a live or voice call. Rule mode (D-30) remains the dependable demo path until billing is enabled or a faster tier is available.
+- **Rejected:**
+  - `gemini-3.5-flash` as default (better on paper, but its free daily quota ran out almost immediately).
+  - Waiting out 60 s rate limits during a live call (a retailer won't hold the line in silence).
+  - Treating every exception as retryable (an auth or bad-request error would just repeat).
+
 ## D-37 · Cancelling an already-cancelled order is a harmless no-op
 **Status:** Accepted · 2026-12-10
 
@@ -430,6 +453,43 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Why:** The hosted browser test found that for 2.4–3 s after a preset click, the panel still showed the *previous* call with its reply box enabled. An operator could type a retailer's words into the wrong call. The toast also said "SS2 call opened" whatever the dial returned. With the fix the panel switches in 0.26 s (local browser test).
 - **Trade-offs:** The panel briefly shows the dial response's state, which the first live snapshot then replaces. They are the same data, a moment apart.
 - **Rejected:** Waiting for the WebSocket before switching (that delay was the bug). Keeping the old call on screen with the input disabled (it still invites confusion about which call is live).
+
+## D-39 · The agent's LLM is DeepSeek V4.1 Flash on OpenCode Zen, strictly
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - A new `OpenCodeProvider` calls OpenCode Zen's OpenAI-compatible chat-completions API with the model **pinned to `deepseek-v4.1-flash`**. Any other model name is refused, even one set through `GTT_LLM_MODEL`.
+  - `GTT_LLM_PROVIDER=auto` selects it when `OPENCODE_API_KEY` is set, and rules (D-30) otherwise. Gemini stays in the code but runs only when `GTT_LLM_PROVIDER=gemini` is set explicitly.
+  - Base URL: `https://opencode.ai/inference/openai/v1` (from the OpenCode Zen docs), overridable with `OPENCODE_BASE_URL`.
+  - The provider replays assistant messages exactly as returned, including `reasoning_content`, so a thinking model keeps its context across tool rounds.
+  - Unparseable tool arguments become a `BAD_ARGUMENTS` tool error rather than a crash.
+  - It reuses the D-36 limiter and retry rules: 429 waits honour Retry-After up to the cap, network blips are retried, 401/403/404 are not.
+- **Why:** The user directed (2026-12-10) "use strictly the DeepSeek V4.1 Flash only", with an OpenCode key. The Gemini free tier (D-36) allowed only 5 requests per minute and a small daily cap, which made live calls and a full evaluation impractical. Pinning the model keeps the eval results, the cost model and the demo all about the same model.
+- **Trade-offs:**
+  - **Model provenance:** a third-party gateway (OpenCode) sits between us and the model. Its availability and pricing for this model can change (some listings describe time-limited free access).
+  - **Untested key:** the endpoint and model ID come from the official docs, but until the user's key is tried live, only the offline tests (a fake transport playing the API) cover the provider.
+- **Rejected:**
+  - Calling DeepSeek's own API (not the key the user has).
+  - Letting `auto` fall back to Gemini when the OpenCode key is missing (the user asked for DeepSeek only; rule mode is the no-key fallback).
+  - Adding the `openai` SDK (httpx is already a dependency and the API surface used is two fields).
+
+## D-40 · DeepSeek V4.1 Flash through the user's OpenCode Go subscription, with a session id per call
+**Status:** Accepted, with a usage-policy risk accepted by the user · 2026-12-10
+
+- **Decision:** The agent reaches DeepSeek V4.1 Flash (still pinned, D-39) through the **OpenCode Go** endpoint, `https://opencode.ai/inference/go/v1`. This is now the default `OPENCODE_BASE_URL`; a pay-as-you-go setup overrides it with `/inference/openai/v1`. As OpenCode's client guidance asks, every request carries:
+  - one stable `x-opencode-session` per call (our `call_id`; each call gets its own provider instance);
+  - a User-Agent that names this application. We do not pose as a coding tool.
+- **Why:**
+  - The user's OpenCode key is a Go-subscription key. On the pay-as-you-go endpoint the model returned 402 (empty balance), and the free variant hit its usage limit at once.
+  - The Go endpoint refused requests without the session header, and answered with it ("OK" in 2.1 s). A full card then ran at about 4–7 s per turn, against 20–45 s throttled on the Gemini free tier (D-36).
+  - The user chose this route (2026-12-10) after being told the policy caveat below.
+- **Trade-offs:**
+  - **Policy risk:** OpenCode's docs say Go "is designed for OpenCode and other coding agents… Traffic is monitored for abuse", and list "send typical coding agent traffic" as a client requirement. A sales-call agent is not coding-agent traffic, so the subscription could be throttled or flagged. If that happens, the agent degrades to its callback apology per call and rule mode (D-30) remains the fallback. The durable fix is a pay-as-you-go balance, which needs only the base URL changed.
+  - **Usage limits:** Go has limits of its own (not published per model), so large evaluation runs share the user's coding allowance.
+- **Rejected:**
+  - Faking a coding tool's identity, or omitting the session header (dishonest, and the header is what OpenCode asks clients to send).
+  - The `-free` model variant (it hit its limit immediately).
+
 
 ---
 

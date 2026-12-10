@@ -36,10 +36,15 @@ def test_auto_without_key_is_rules(monkeypatch):
     assert llm.get_provider().name == "rules"
 
 
-def test_auto_with_key_is_gemini_and_rules_can_be_forced(monkeypatch):
-    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+def test_auto_picks_deepseek_on_opencode_never_gemini(monkeypatch):   # D-39
     monkeypatch.setattr(config, "LLM_PROVIDER", "auto")
-    assert llm.resolve_provider_name() == "gemini"
+    monkeypatch.setattr(config, "OPENCODE_API_KEY", None)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "a-gemini-key")
+    assert llm.resolve_provider_name() == "rules"          # a Gemini key alone never selects Gemini
+    monkeypatch.setattr(config, "OPENCODE_API_KEY", "an-opencode-key")
+    assert llm.resolve_provider_name() == "opencode"
+    p = llm.get_provider()
+    assert (p.name, p.model) == ("opencode", "deepseek-v4.1-flash")
     monkeypatch.setattr(config, "LLM_PROVIDER", "rules")
     assert llm.get_provider().name == "rules"
 

@@ -18,7 +18,7 @@ All data in `data/` is synthetic and illustrative. No real calls are placed: out
 
 ## Two modes: works with or without API keys
 - **No key needed.** With no `GEMINI_API_KEY`, the agent runs in **rule-based mode** (D-30). A deterministic engine in `gtt/agent/rules/` handles the full sales call: identity, stock, recommendations, ordering, clarifications, cross-sell, read-back, confirmation, callbacks, complaints, objections and product questions, in all 10 dataset languages. The business rules are the same guarded tools as LLM mode, and all 31 scenario cards pass.
-- **With a key**, `GTT_LLM_PROVIDER=auto` (the default) switches to Gemini for natural conversation. Set `GTT_LLM_PROVIDER=rules` or `gemini` to force one.
+- **With a key**, `GTT_LLM_PROVIDER=auto` (the default) switches to **DeepSeek V4.1 Flash on OpenCode Zen** (`OPENCODE_API_KEY` in `.env`, D-39) for natural conversation. Set `GTT_LLM_PROVIDER=rules` to force rule mode.
 
 ## Quick start
 ```bash
