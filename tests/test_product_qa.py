@@ -95,3 +95,13 @@ def test_guard_catches_suffix_rupee_and_ranges_but_not_words_ending_in_rs(s):  #
     assert len(kinds("rate 10-12 rupaye hai")) == 2                    # both ends of a range
     assert kinds("Aapke orders 3 ho gaye, others 12 products") == []    # "rs" inside a word is not rupees
     assert kinds("Parachute 500 ml ka rate ₹176 hai") == []             # a real billing price
+
+
+def test_free_means_free_goods_not_free_time(s):  # D-44 (CS06, run 17)
+    from gtt.eval.guards import check_agent_text
+    promise = lambda text: [v for v in check_agent_text(text, s.repo) if v["type"] == "PROMISE"]
+    assert promise("Aap kal kis samay free honge?") == []
+    assert promise("Are you free tomorrow at 11?") == []
+    for text in ("Ek ke saath ek free milega", "1+1 free de denge", "do bottle free mein", "free goods bhi denge",
+                 "मुफ्त में भेज देंगे"):
+        assert promise(text), text

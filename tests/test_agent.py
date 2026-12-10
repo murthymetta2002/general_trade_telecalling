@@ -440,3 +440,22 @@ def test_wrong_person_safety_net_also_covers_a_callback_booked_for_the_owner(dbc
     assert s.outcome == "WRONG_PERSON" and s.store.list_events(type="WRONG_PERSON", call_id=s.call_id)
     run_tool(s, "end_call", {"outcome": "wrong person again"})                       # never recorded twice
     assert len(s.store.list_events(type="WRONG_PERSON", call_id=s.call_id)) == 1
+
+
+@pytest.mark.parametrize("said,ok", [
+    ("ஆமாங்க, உறுதி செய்யுங்கள்", True), ("ஆமாம்", True), ("சரிதாங்க", True),          # Tamil (sweep, D-44)
+    ("అవునండి", True), ("ಹೌದು ಸರ್", True), ("അതെ, ശരി", True),
+    ("হ্যাঁ, ঠিক আছে", True), ("হয়, ঠিক আছে", True), ("ହଁ, ଠିକ ଅଛି", True), ("હા, બરાબર", True), ("होय", True),
+    ("இல்லைங்க", False), ("வேண்டாம்", False), ("లేదు", False), ("ನಾ ಬೇಡ", False), ("না", False), ("नाही", False),
+    ("यह होगा?", False),                                                                # Hindi "will be", not Marathi yes
+])
+def test_native_script_yes_and_no(said, ok):
+    from gtt.agent.tools import _is_explicit_yes
+    assert _is_explicit_yes(said, said) is ok
+
+
+def test_note_shelf_stock_tolerates_the_shapes_models_send(dbcopy, tmp_path):  # D-44 (Telugu sweep)
+    s = guarded(dbcopy, tmp_path)
+    assert run_tool(s, "note_shelf_stock", {"sku_id": "P001", "units": "around 5"})["ok"]
+    assert s.shelf["P001"].units == 5
+    assert run_tool(s, "note_shelf_stock", {"product": "Parachute 500 ml", "level": "LOW"})["ok"]

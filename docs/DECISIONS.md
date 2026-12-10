@@ -562,6 +562,28 @@ Every significant decision in this project goes here: what we chose, why, what i
   - **Safety net:** it no longer needs an empty outcome, because a neighbour asked "when is the owner in?" gets a CALLBACK first. It fires on an unverified call whose outcome text says wrong person, unless a WRONG_PERSON event already exists, and replaces CALLBACK as the outcome.
   - **Price guard:** order ids are removed before matching, so "450 ₹" and both ends of "10-12 rupaye" are checked again, and "rs" inside a word ("orders 3") no longer reads as rupees.
 
+## D-44 · The LLM works in all 10 languages: native-script yes/no, a script-aware sweep, two false alarms removed
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - **Native-script yes/no for `confirm_order`** in all 10 dataset languages. In Tamil, Telugu, Kannada and Malayalam, a word that *starts* with a yes/no stem counts ("ஆமாங்க", "சரிதாங்க", "అవునండి", "இல்லைங்க"), because those languages glue polite endings onto the word. Hindi and Marathi stay whole-word ("हो" must not match "होगा").
+  - **LLM multilingual sweep** (`python -m gtt.eval.sweep --provider opencode`): CS01 in persona mode for one retailer per language. The checks are:
+    - the opening, read-back and closing are in the language's own script;
+    - no letters from a foreign script appear (modifier letters such as the Assamese ʼ are allowed);
+    - markers separate the sister languages: Assamese ৰ/ৱ vs Bengali র, Marathi आहे/मी vs Hindi है/मैं.
+  - **Prompt `2026-12-10.11`:** write in the language's own script and never mix in another script.
+  - **`note_shelf_stock`** accepts a `sku_id`, and units given as text ("around 5").
+  - **Two false alarms fixed in the eval checks:** the stock-cap check accepts the number said as a word ("सात", "saat"); the promise guard flags "free" only as free goods ("1+1 free", "free milega"), not "kis samay free honge?".
+- **Why:**
+  - **Sweeps:** the first LLM sweep passed 10/10 on script. The stricter one then found real issues:
+    - **Tamil (the important one):** the retailer said yes four times in Tamil script ("ஆமாங்க", "ஆமாம்", "சரிதாங்க") and `confirm_order` refused every one. In those four languages, an order said yes to in the native script could never be confirmed, which would have broken every voice call there.
+    - **Telugu:** a malformed `note_shelf_stock` call.
+    - **Gujarati:** stray Bengali letters inside Gujarati text.
+    - **Kannada:** the retailer insisted on "6 boxes" with no box size, and the agent correctly refused to guess. That was a persona flaw, now fixed.
+  - **Reliability runs 15–17 (31, 30, 30):** both failures were false alarms in the checks, not agent errors.
+- **Trade-offs:** Prefix matching in the agglutinative scripts could accept a word that merely begins like "yes". It is limited to those four scripts, and a negation anywhere in the reply still wins.
+- **Rejected:** Asking the LLM to call `confirm_order` with an English gloss of the retailer's words (the evidence must quote the retailer, NFR-08).
+
 ## D-45 · Voice is turn-based over HTTP with a browser VAD, not a Pipecat/WebRTC stream
 **Status:** Accepted · 2026-12-10
 
