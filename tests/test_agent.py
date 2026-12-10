@@ -304,3 +304,19 @@ def test_rate_limiter_spaces_requests():
     lim = RateLimiter(5, clock=lambda: t["now"], sleep=slept.append)   # 5/min -> one every 12 s
     assert [lim.wait() for _ in range(3)] == [0.0, 12.0, 24.0]
     assert RateLimiter(0).wait() == 0.0
+
+
+def test_network_blips_are_retried_but_client_errors_are_not():  # D-36: a DNS failure degraded a live spike call
+    import socket
+    from gtt.agent.llm import is_retryable
+
+    class Coded(Exception):
+        def __init__(self, code):
+            super().__init__(f"{code}")
+            self.code = code
+    assert is_retryable(socket.gaierror(11001, "getaddrinfo failed"))
+    assert is_retryable(OSError("[Errno 11001] getaddrinfo failed"))
+    assert is_retryable(ConnectionResetError("Connection reset by peer"))
+    assert is_retryable(Coded(429)) and is_retryable(Coded(503))
+    assert not is_retryable(Coded(400)) and not is_retryable(Coded(401)) and not is_retryable(Coded(404))
+    assert not is_retryable(ValueError("bad arguments"))

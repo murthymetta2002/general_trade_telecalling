@@ -411,6 +411,29 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Holding the call's lock while rendering: it would freeze the live view for a whole agent turn, which can be seconds with an LLM.
   - Making the session connection thread-safe with a lock around every query: it touches every tool and the repository for no gain.
 
+## D-36 · Gemini on a new free-tier key: gemini-3.1-flash-lite by default, throttled, with real retries
+**Status:** Accepted (model choice provisional) · 2026-12-10
+
+- **Decision:**
+  - **Default model:** `GTT_LLM_MODEL` defaults to `gemini-3.1-flash-lite`.
+  - **Rate limiter:** `GTT_LLM_RPM` (off by default) spaces requests for free-tier keys.
+  - **Rate-limit waits:** on a 429, the provider waits as long as Google asks ("retry in N s"), up to `GTT_LLM_MAX_RETRY_WAIT`. That is 8 s by default, so a live call degrades instead of sitting silent; eval runs set it high.
+  - **Network blips:** DNS failures, reset connections and timeouts are retried. 400/401/403/404 are not.
+  - **Prompt** (`PROMPT_VERSION` 2026-12-10.1): the read-back is the confirmation question, so the agent never asks "shall I confirm?" first, and "dhanyavaad" is not a yes.
+- **Why:** The spike with the user's AI Studio key (2026-12-10) found:
+  - **D-23's model is gone:** `gemini-2.5-flash` and `-flash-lite` return 404 "no longer available to new users". The key is valid and lists the 3.x models.
+  - **Speed:** `gemini-3.1-flash-lite` answered in about 1 s and drives the tools correctly. CS01 completed end to end in Hindi: verify, stock, history-based suggestion, add, read-back, the retailer's yes, confirm, close.
+  - **Daily quota:** `gemini-3.5-flash` hit its free daily quota after a few minutes of testing.
+  - **Per-minute limit:** the free tier allows 5 requests per minute. With 2–3 requests per call turn, a turn takes 20–45 s when throttled.
+  - **Unretried blip:** a DNS failure ended a good call, because network errors weren't retryable.
+- **Trade-offs:**
+  - **Flaky pass rate:** the model is not yet reliable on the scripted cards. CS01, CS04 and CS17 failed in one throttled run, then CS01 passed fully minutes later. A proper pass-rate measurement (31 cards × several runs) needs far more quota than the free tier gives, so the model choice stays provisional.
+  - **Free-tier latency:** 20–45 s per throttled turn is unusable for a live or voice call. Rule mode (D-30) remains the dependable demo path until billing is enabled or a faster tier is available.
+- **Rejected:**
+  - `gemini-3.5-flash` as default (better on paper, but its free daily quota ran out almost immediately).
+  - Waiting out 60 s rate limits during a live call (a retailer won't hold the line in silence).
+  - Treating every exception as retryable (an auth or bad-request error would just repeat).
+
 ---
 
 ## How to add a decision

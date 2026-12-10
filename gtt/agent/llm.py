@@ -161,12 +161,21 @@ class GeminiProvider:
                      "output_tokens": getattr(um, "candidates_token_count", 0) or 0} if um else {}
             return LLMResponse(text=text.strip(), tool_calls=calls, raw=cand.content if cand else None, usage=usage)
 
-        def retryable(e: Exception) -> bool:
-            code = getattr(e, "code", None) or getattr(e, "status_code", None)
-            return code in (408, 429, 500, 502, 503, 504) or "timed out" in str(e).lower() \
-                or "timeout" in type(e).__name__.lower()
+        return with_retries(call, retryable=is_retryable)
 
-        return with_retries(call, retryable=retryable)
+
+def is_retryable(e: Exception) -> bool:
+    """Transient failures worth another try: rate limits, server errors, timeouts, and network blips such as a
+    failed DNS lookup or a reset connection (found in the Gemini spike, D-36). Auth and bad-request errors are not."""
+    code = getattr(e, "code", None) or getattr(e, "status_code", None)
+    if code in (408, 429, 500, 502, 503, 504):
+        return True
+    if isinstance(code, int):
+        return False   # 400/401/403/404: retrying cannot help
+    text, name = str(e).lower(), type(e).__name__.lower()
+    network = ("getaddrinfo", "name resolution", "connection reset", "connection aborted", "connection refused",
+               "remote end closed", "temporarily unavailable", "network is unreachable", "timed out")
+    return "timeout" in name or "connect" in name or isinstance(e, ConnectionError) or any(s in text for s in network)
 
 
 class ScriptedProvider:
