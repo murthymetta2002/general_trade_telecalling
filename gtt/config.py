@@ -28,5 +28,5 @@ LLM_MAX_RETRY_WAIT = float(os.getenv("GTT_LLM_MAX_RETRY_WAIT", "8"))  # longest 
 LLM_PROVIDER = os.getenv("GTT_LLM_PROVIDER", "auto")  # auto | opencode | rules | gemini (D-30, D-39)
 # The agent's LLM: DeepSeek V4.1 Flash on OpenCode Zen, strictly (D-39). auto uses it when the key is set.
 OPENCODE_API_KEY = os.getenv("OPENCODE_API_KEY")
-OPENCODE_BASE_URL = os.getenv("OPENCODE_BASE_URL", "https://opencode.ai/inference/openai/v1")
+OPENCODE_BASE_URL = os.getenv("OPENCODE_BASE_URL", "https://opencode.ai/inference/go/v1")  # the user's Go plan (D-40)
 SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")

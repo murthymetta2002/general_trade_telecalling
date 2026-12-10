@@ -236,19 +236,31 @@ class OpenCodeProvider:
     name = "opencode"
     MODEL = "deepseek-v4.1-flash"
 
+    USER_AGENT = "gt-telecalling-agent/0.1 (+https://github.com/murthymetta2002/general_trade_telecalling)"
+
     def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout_s: float = 30.0,
-                 temperature: float = 0.3, model: str | None = None, transport=None):
+                 temperature: float = 0.3, model: str | None = None, transport=None, session_id: str | None = None):
         import httpx
         if model and model != self.MODEL:
             raise LLMError(f"The OpenCode provider runs only {self.MODEL!r}; got {model!r} (D-39).")
         key = api_key or config.OPENCODE_API_KEY
         if not key:
             raise LLMError("OPENCODE_API_KEY is not set. Add it to .env (never to .env.example).")
+        self._args = dict(api_key=key, base_url=base_url, timeout_s=timeout_s, temperature=temperature,
+                          transport=transport)
         self.model = self.MODEL
         self.temperature = temperature
         self.url = (base_url or config.OPENCODE_BASE_URL).rstrip("/") + "/chat/completions"
-        self.http = httpx.Client(timeout=timeout_s, transport=transport,
-                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        # OpenCode asks clients to identify themselves and to send one stable session id per conversation
+        # (x-opencode-session) for routing and prompt caching; the Go endpoint refuses requests without it (D-40).
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": self.USER_AGENT}
+        if session_id:
+            headers["x-opencode-session"] = session_id
+        self.http = httpx.Client(timeout=timeout_s, transport=transport, headers=headers)
+
+    def for_session(self, session) -> "OpenCodeProvider":
+        """One provider per call, carrying that call's id as its session id."""
+        return OpenCodeProvider(**self._args, session_id=session.call_id)
 
     @staticmethod
     def _messages(system: str, messages: list[dict]) -> list[dict]:

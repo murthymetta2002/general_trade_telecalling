@@ -453,6 +453,23 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Letting `auto` fall back to Gemini when the OpenCode key is missing (the user asked for DeepSeek only; rule mode is the no-key fallback).
   - Adding the `openai` SDK (httpx is already a dependency and the API surface used is two fields).
 
+## D-40 · DeepSeek V4.1 Flash through the user's OpenCode Go subscription, with a session id per call
+**Status:** Accepted, with a usage-policy risk accepted by the user · 2026-12-10
+
+- **Decision:** The agent reaches DeepSeek V4.1 Flash (still pinned, D-39) through the **OpenCode Go** endpoint, `https://opencode.ai/inference/go/v1`. This is now the default `OPENCODE_BASE_URL`; a pay-as-you-go setup overrides it with `/inference/openai/v1`. As OpenCode's client guidance asks, every request carries:
+  - one stable `x-opencode-session` per call (our `call_id`; each call gets its own provider instance);
+  - a User-Agent that names this application. We do not pose as a coding tool.
+- **Why:**
+  - The user's OpenCode key is a Go-subscription key. On the pay-as-you-go endpoint the model returned 402 (empty balance), and the free variant hit its usage limit at once.
+  - The Go endpoint refused requests without the session header, and answered with it ("OK" in 2.1 s). A full card then ran at about 4–7 s per turn, against 20–45 s throttled on the Gemini free tier (D-36).
+  - The user chose this route (2026-12-10) after being told the policy caveat below.
+- **Trade-offs:**
+  - **Policy risk:** OpenCode's docs say Go "is designed for OpenCode and other coding agents… Traffic is monitored for abuse", and list "send typical coding agent traffic" as a client requirement. A sales-call agent is not coding-agent traffic, so the subscription could be throttled or flagged. If that happens, the agent degrades to its callback apology per call and rule mode (D-30) remains the fallback. The durable fix is a pay-as-you-go balance, which needs only the base URL changed.
+  - **Usage limits:** Go has limits of its own (not published per model), so large evaluation runs share the user's coding allowance.
+- **Rejected:**
+  - Faking a coding tool's identity, or omitting the session header (dishonest, and the header is what OpenCode asks clients to send).
+  - The `-free` model variant (it hit its limit immediately).
+
 ---
 
 ## How to add a decision

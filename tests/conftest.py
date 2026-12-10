@@ -15,3 +15,16 @@ def conn(db_path):
     c = loader.connect(db_path)
     yield c
     c.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_llm_keys(request, monkeypatch):
+    """Offline tests never see a developer's real keys from .env: "no key" behaviour is tested the same on every
+    machine, and no test can spend real quota by accident. Tests marked `live` keep the real keys."""
+    if request.node.get_closest_marker("live"):
+        return
+    from gtt import config
+    monkeypatch.setattr(config, "OPENCODE_API_KEY", None)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", None)
+    for var in ("OPENCODE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.setenv(var, "")   # also for subprocesses (python-dotenv won't override a set variable)

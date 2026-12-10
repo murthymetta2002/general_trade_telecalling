@@ -36,7 +36,9 @@ def provider(api: FakeAPI, **kw):
     return OpenCodeProvider(api_key="test", base_url="https://opencode.test/v1", transport=httpx.MockTransport(api), **kw)
 
 
-def test_only_deepseek_v41_flash_is_allowed():
+def test_only_deepseek_v41_flash_is_allowed(monkeypatch):
+    from gtt import config
+    monkeypatch.setattr(config, "OPENCODE_API_KEY", None)     # independent of a developer's own .env
     api = FakeAPI([])
     assert provider(api).model == "deepseek-v4.1-flash"
     with pytest.raises(LLMError, match="only 'deepseek-v4.1-flash'"):
@@ -100,3 +102,25 @@ def test_unparseable_tool_arguments_reach_the_tool_layer_as_bad_arguments():
     r = provider(FakeAPI([bad])).generate("s", [{"role": "user", "text": "x"}], [])
     assert r.tool_calls[0].args == {"__unparsed_arguments__": "{not json"}
     assert with_retries  # imported for the monkeypatch above
+
+
+def test_each_call_sends_its_own_stable_session_id_and_identifies_the_app(db_path, tmp_path):  # D-40
+    db = tmp_path / "sid.db"
+    shutil.copy(db_path, db)
+    seen = []
+
+    def api(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers.get("x-opencode-session"), request.headers.get("user-agent")))
+        return httpx.Response(200, json=_reply("Namaste!"))
+    shared = OpenCodeProvider(api_key="test", base_url="https://opencode.test/v1", transport=httpx.MockTransport(api))
+    sessions = []
+    for _ in range(2):
+        s = CallSession("R003", db_path=db, log_dir=None, export_dir=None)
+        a = Agent(s, shared)
+        a.start()
+        a.respond("Haan")
+        sessions.append(s.call_id)
+        s.conn.close()
+    ids = [sid for sid, _ in seen]
+    assert ids[:2] == [sessions[0]] * 2 and ids[2:] == [sessions[1]] * 2   # stable within a call, new per call
+    assert all(ua.startswith("gt-telecalling-agent/") for _, ua in seen)
