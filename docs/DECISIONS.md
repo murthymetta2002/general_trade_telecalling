@@ -322,7 +322,7 @@ Every significant decision in this project goes here: what we chose, why, what i
   - A confidence score across intents: harder to explain and test than explicit evidence rules.
 
 ## D-32 · Browser tests for the console: Playwright (Python), headless Chromium, rule-based agent, ubuntu-only in CI
-**Status:** Proposed · 2026-12-09 (story #63; build not started)
+**Status:** Accepted · 2026-12-10 (built in #63: `tests/test_browser.py`, CI job `browser`)
 
 - **Decision:** End-to-end tests of `/console` use Playwright for Python with headless Chromium.
   - **Setup:** a pytest fixture starts uvicorn on a throwaway database copy, and the tests run against the rule-based agent (D-30), so every flow is deterministic and needs no key.

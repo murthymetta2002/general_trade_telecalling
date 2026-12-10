@@ -13,3 +13,4 @@ node_modules/
 /orders/
 /logs/
 /runs/
+/browser-artifacts/
