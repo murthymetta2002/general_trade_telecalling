@@ -189,32 +189,74 @@ def test_console_has_no_favicon_request():
     assert '<link rel="icon" href="data:,">' in html
 
 
-def test_live_view_never_shares_the_calls_db_connection(db_path, tmp_path, monkeypatch):
-    """D-35: the feed rendered the call on the agent's own SQLite connection from another thread; on the hosted
-    demo every call that the console was watching crashed mid-turn ("Retailer 'R003' not found")."""
-    import threading
+@pytest.fixture()
+def rule_call(db_path, tmp_path, monkeypatch):
+    """A live console call driven by the rule-based agent, closed afterwards (Windows keeps open files locked)."""
     from gtt.agent.rules import RuleBasedProvider
     p = tmp_path / "race.db"
     shutil.copy(db_path, p)
     monkeypatch.setattr(config, "DB_PATH", p)
-    errors = []
-    for _ in range(5):
-        mgr = console.CallManager(provider_factory=RuleBasedProvider, log_dir=None, export_dir=None)
-        _, call = mgr.start("TEST-0003", "15:30", None, None, "answer")
-        stop = threading.Event()
+    mgr = console.CallManager(provider_factory=RuleBasedProvider, log_dir=None, export_dir=None)
+    _, call = mgr.start("TEST-0003", "15:30", None, None, "answer")
+    for line in ("Haan main hi hoon", "Haan", "Parachute 500 ml ke 10"):
+        call.agent.respond(line)
+    yield call
+    call.session.conn.close()
 
-        def poll(call=call, stop=stop):
-            while not stop.is_set():
-                try:
-                    call.state()
-                except Exception as e:  # noqa: BLE001
-                    errors.append(repr(e))
-        pollers = [threading.Thread(target=poll) for _ in range(2)]
-        [t.start() for t in pollers]
-        for line in ("Haan main hi hoon", "Haan", "Parachute 500 ml ke 10 aur Nihar 200 ml ke 5", "Nihar hata do"):
-            call.agent.respond(line)
-        stop.set()
-        [t.join() for t in pollers]
-        assert call.session.outcome != "TECH_FAILURE", call.session.transcript[-3:]
-        assert list(call.session.cart.lines) == ["P001"]
-    assert not errors, errors[:3]
+
+class _Forbidden:
+    """Stands in for the session's connection, repo and store: any use from the live view is the D-35 race."""
+    def __init__(self, name):
+        self.name = name
+
+    def __getattr__(self, attr):
+        raise AssertionError(f"LiveCall.state() used session.{self.name}.{attr}: the agent owns that connection")
+
+
+def test_live_view_never_touches_the_calls_db_connection(rule_call, monkeypatch):
+    """D-35: the feed rendered the call on the agent's SQLite connection from another thread; on the hosted demo
+    watched calls crashed mid-turn ("Retailer 'R003' not found"). Checked directly, not by provoking the race."""
+    s = rule_call.session
+    real = s.conn, s.repo, s.store
+    s.conn, s.repo, s.store = _Forbidden("conn"), _Forbidden("repo"), _Forbidden("store")
+    try:
+        state = rule_call.state()
+    finally:
+        s.conn, s.repo, s.store = real
+    assert state["brief"]["view"] == "full" and [l["sku_id"] for l in state["cart"]["lines"]] == ["P001"]
+
+
+def test_locked_database_serves_the_last_snapshot(rule_call, monkeypatch):
+    """A writer's lock on the database must not drop the live view or fail GET /calls/{id} (D-35)."""
+    import sqlite3
+    good = rule_call.state()
+
+    def locked(_path=None):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(console, "connect", locked)
+    monkeypatch.setattr(console.time, "sleep", lambda _s: None)
+    assert rule_call.state() == good
+    rule_call._last_state = None                  # nothing to fall back on: the error is not hidden
+    with pytest.raises(sqlite3.OperationalError):
+        rule_call.state()
+
+
+def test_session_pins_its_database_path(db_path, tmp_path, monkeypatch):
+    """The view reopens the session's own file even if config.DB_PATH changes later (D-35)."""
+    from gtt.agent.session import CallSession
+    p = tmp_path / "pinned.db"
+    shutil.copy(db_path, p)
+    monkeypatch.setattr(config, "DB_PATH", p)
+    s = CallSession("R003", log_dir=None)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "elsewhere.db")
+    assert s.db_path == str(p)
+    s.conn.close()
+
+
+def test_cart_snapshot_is_one_consistent_moment():
+    from gtt.orders.cart import Cart
+    c = Cart(retailer_id="R003", call_id="C1")
+    c.add("P001", 10)
+    status, version, lines = c.snapshot()
+    lines["P001"] = 99                            # a copy: the reader cannot change the cart
+    assert (status, version) == ("DRAFT", 1) and c.lines == {"P001": 10}

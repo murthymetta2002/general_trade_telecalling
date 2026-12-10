@@ -68,9 +68,9 @@ def _cart_view(s: CallSession) -> dict:
 
 def cart_view(repo, cart) -> dict:
     """The cart as the agent and the console show it, priced through `repo` (any connection)."""
-    lines = dict(cart.lines)   # a copy: the agent may edit the cart while another thread renders it
+    status, version, lines = cart.snapshot()   # one consistent moment: the agent may edit it meanwhile
     priced = price_order(repo, lines)
-    return {"status": cart.status, "version": cart.version,
+    return {"status": status, "version": version,
             "lines": [{"sku_id": l.sku_id, "product": f"{l.product_name} {l.pack_size}", "qty": l.quantity_units,
                        "unit": l.selling_unit, "line_value_inr": l.line_value_inr} for l in priced.lines],
             "order_value_inr": priced.order_value_inr}

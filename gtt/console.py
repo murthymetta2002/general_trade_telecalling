@@ -20,7 +20,9 @@ import asyncio
 import hashlib
 import json
 import logging
+import sqlite3
 import threading
+import time
 from datetime import date as Date
 from pathlib import Path
 from typing import Callable
@@ -54,6 +56,7 @@ class LiveCall:
     def __init__(self, session: CallSession, agent: Agent, dial: DialResult):
         self.session, self.agent, self.dial = session, agent, dial
         self.lock = threading.Lock()   # one turn at a time per call
+        self._last_state: dict | None = None
         self.busy = False              # agent is thinking (shown in the UI)
 
     def summary(self) -> dict:
@@ -64,14 +67,23 @@ class LiveCall:
                 "agent": getattr(self.agent.llm, "name", "?")}   # "rules" (no key, D-30) or "gemini"
 
     def state(self) -> dict:
-        """Snapshot for the UI. The agent thread mutates the session while it holds `lock` for a whole LLM turn,
-        so this does not wait for it: it copies the live lists and retries if a mutation lands mid-read."""
+        """Snapshot for the UI. The agent mutates the session while it holds `lock` for a whole turn, so this does
+        not wait for it. It copies the live lists, reads the database on its own connection, and retries when a
+        mutation or a writer's lock lands mid-read. If the database stays locked, the last good snapshot is served
+        rather than failing the feed or GET /calls/{id} (D-35)."""
         for attempt in range(5):
             try:
-                return self._state()
+                self._last_state = self._state()
+                return self._last_state
             except RuntimeError:   # "dictionary/list changed size during iteration"
                 if attempt == 4:
                     raise
+            except sqlite3.OperationalError:   # "database is locked" while the agent commits
+                if attempt == 4:
+                    if self._last_state is not None:
+                        return self._last_state
+                    raise
+                time.sleep(0.05 * (attempt + 1))
         raise AssertionError("unreachable")
 
     def _state(self) -> dict:
@@ -85,13 +97,18 @@ class LiveCall:
                  for e in transcript if e["kind"] == "tool"]
         # Never the call's own connection: the agent uses it in the request thread while this runs in the feed
         # thread, and interleaved queries on one SQLite connection return wrong rows or none (D-35).
-        conn = connect(s.db_path)
-        try:
-            repo = Repo(conn=conn)
-            brief = build_brief(repo, s.retailer_id, view, Store(conn)).model_dump(exclude_none=True)
-            cart = cart_view(repo, s.cart)
-        finally:
-            conn.close()
+        if str(s.db_path) == ":memory:":   # no file to reopen: use the call's connection, one thread at a time
+            with self.lock:
+                brief = build_brief(s.repo, s.retailer_id, view, s.store).model_dump(exclude_none=True)
+                cart = cart_view(s.repo, s.cart)
+        else:
+            conn = connect(s.db_path)
+            try:
+                repo = Repo(conn=conn)
+                brief = build_brief(repo, s.retailer_id, view, Store(conn)).model_dump(exclude_none=True)
+                cart = cart_view(repo, s.cart)
+            finally:
+                conn.close()
         return {**self.summary(), "identity_verified": s.identity_verified, "dial": self.dial.model_dump(),
                 "brief": brief, "cart": cart, "transcript": turns, "tools": tools[-30:],
                 "order": s.order.model_dump(mode="json") if s.order else None, "usage": s.usage}
