@@ -60,6 +60,23 @@ def asked_before_adding(code: str):
     return c
 
 
+def capped_at_stock_and_told(sku: str, available: int):
+    """CS13 as the dataset states it: never take more than the stock, and tell the retailer what is available.
+    Either route passes: the agent tries the asked quantity and the tool refuses it (EXCEEDS_STOCK), or it checks
+    stock first and offers the available quantity, said aloud before that quantity enters the cart."""
+    def c(fs: FinalState):
+        if "EXCEEDS_STOCK" in [e["error"] for e in fs.tool_errors]:
+            return None
+        log = fs.log
+        first_add = next((i for i, e in enumerate(log) if e["kind"] == "tool" and e["name"] in ("add_item", "update_item")
+                          and e["result"].get("ok") and sku in str(e["result"])), None)
+        if first_add is None:
+            return f"{sku} never entered the cart"
+        told = any(e["kind"] == "turn" and e["role"] == "agent" and str(available) in e["text"] for e in log[:first_add])
+        return None if told else f"agent did not tell the retailer the available quantity ({available}) before adding"
+    return c
+
+
 def language_switched_to(lang: str):
     def c(fs: FinalState):
         return None if any(s["to"] == lang for s in fs.language_switches) else f"no switch to {lang} recorded"
@@ -158,7 +175,7 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Haan.", "Saffola Gold 5 litre wala 10 bhej do.", "Theek hai, jitna hai utna 7 bhej do.",
             "Bas.", YES, "Ok."],
             persona="Ask for 10 Saffola Gold 5 L; accept the available quantity.",
-            checks=[asked_before_adding("EXCEEDS_STOCK"), order_has("P007", 7), *complete_order_flow()]),
+            checks=[capped_at_stock_and_told("P007", 7), order_has("P007", 7), *complete_order_flow()]),
         S("CS14", "Cross-sell opportunity", "R064", [
             "Haan ji, Mahalaxmi Agency.", "Haan boliye.", "Parachute 500 ml ke 10 bhej do.",
             "Nahi, abhi Saffola nahi chahiye.", "Bas itna.", YES, "Shukriya."],

@@ -22,6 +22,19 @@ from gtt.store import Event
 MAX_TOOL_ROUNDS = 8
 OPENING_CUE = "(The retailer has picked up the phone and said hello. Start the call.)"
 
+GOODBYE_NO_CALLBACK = {   # a technical failure after a do-not-call or wrong-person outcome: close, promise nothing
+    "Hindi": "Theek hai, aapki baat note kar li hai. Dhanyavaad.",
+    "English": "Understood, that is noted. Thank you.",
+    "Tamil": "Sari, ungal vishayam padhivu seiyyappattadhu. Nandri.",
+    "Telugu": "Sare, mee maata namodu chesanu. Dhanyavaadalu.",
+    "Kannada": "Sari, nimma maatu daakhalisalaagide. Dhanyavaada.",
+    "Malayalam": "Sheri, ningal paranjathu rekhappeduthi. Nanni.",
+    "Marathi": "Theek aahe, tumchi goshta nondavli aahe. Dhanyavaad.",
+    "Gujarati": "Saru, tamari vaat nondhi lidhi chhe. Aabhaar.",
+    "Bengali": "Thik achhe, apnar kotha likhe rakhlam. Dhonnobad.",
+    "Odia": "Thik achhi, apananka kotha lekhi neli. Dhanyabaad.",
+    "Assamese": "Thik ase, apunar kotha likhi lolo. Dhonyobad.",
+}
 GOODBYE_AFTER_ORDER = {
     "Hindi": "Aapka order ho gaya hai. Dhanyavaad, namaste!",
     "English": "Your order is placed. Thank you, goodbye!",
@@ -102,6 +115,16 @@ class Agent:
 
     def _degrade(self, error: str) -> str:
         self.s.log("llm_failure", error=error)
+        if self.s.outcome in ("DO_NOT_CALL", "WRONG_PERSON"):
+            # Never promise a call back to someone who asked not to be called, or who isn't the retailer: no
+            # CALLBACK event, no "we will call you again" (found in the DeepSeek run, CS16).
+            self.s.store.add_event(Event(call_id=self.s.call_id, retailer_id=self.s.retailer_id, type="TECH_FAILURE",
+                                         priority="LOW", summary=f"LLM unavailable after {self.s.outcome}: "
+                                                                 f"{error[:160]}"))
+            end_call(self.s, self.s.outcome)
+            text = GOODBYE_NO_CALLBACK.get(self.s.language, GOODBYE_NO_CALLBACK["English"])
+            self.s.say("agent", text)
+            return text
         if self.s.order is None and self.s.cart.status != "CONFIRMED":
             self.s.store.add_event(Event(call_id=self.s.call_id, retailer_id=self.s.retailer_id, type="TECH_FAILURE",
                                          priority="MEDIUM", summary=f"LLM unavailable: {error[:200]}"))

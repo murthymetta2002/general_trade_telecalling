@@ -175,7 +175,14 @@ def is_retryable(e: Exception) -> bool:
         return False   # 400/401/403/404: retrying cannot help
     text, name = str(e).lower(), type(e).__name__.lower()
     network = ("getaddrinfo", "name resolution", "connection reset", "connection aborted", "connection refused",
-               "remote end closed", "temporarily unavailable", "network is unreachable", "timed out")
+               "remote end closed", "temporarily unavailable", "network is unreachable", "timed out",
+               "forcibly closed", "server disconnected")
+    try:
+        import httpx
+        if isinstance(e, httpx.TransportError):   # ReadError, ConnectError, timeouts, protocol errors
+            return True
+    except ImportError:  # pragma: no cover
+        pass
     return "timeout" in name or "connect" in name or isinstance(e, ConnectionError) or any(s in text for s in network)
 
 

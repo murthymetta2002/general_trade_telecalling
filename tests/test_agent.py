@@ -391,3 +391,28 @@ def test_every_tool_is_called_by_a_test():
     missing = [n for n in TOOLS
                if not re.search(rf"""run_tool\(\s*\w+\s*,\s*["']{n}["']|\bT\(\s*["']{n}["']""", src)]
     assert not missing, missing
+
+
+def test_llm_failure_after_do_not_call_never_promises_a_callback(dbcopy, tmp_path):  # D-41 (CS16 in the DeepSeek run)
+    from gtt.agent.llm import LLMError
+    s = make_session(dbcopy, tmp_path, "R003")
+
+    class DropsAfterDnc(ScriptedProvider):
+        def generate(self, *a, **k):
+            if not self.script:
+                raise LLMError("connection forcibly closed")
+            return super().generate(*a, **k)
+    a = Agent(s, DropsAfterDnc([say("Namaste!"), T("verify_identity", is_retailer=True),
+                                T("mark_do_not_call", reason="asked never to be called")]))
+    a.start()
+    reply = a.respond("Mujhe dobara call mat karna")
+    assert s.outcome == "DO_NOT_CALL" and s.ended
+    assert not s.store.list_events(type="CALLBACK")
+    assert "call" not in reply.lower() and "dobara" not in reply.lower()
+
+
+def test_dropped_connection_is_retried():
+    import httpx
+    from gtt.agent.llm import is_retryable
+    assert is_retryable(httpx.ReadError("[WinError 10054] An existing connection was forcibly closed by the remote host"))
+    assert is_retryable(httpx.ConnectTimeout("timed out"))

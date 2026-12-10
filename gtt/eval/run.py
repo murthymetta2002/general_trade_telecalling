@@ -123,6 +123,10 @@ def _run_in(sc: Scenario, provider: LLMProvider, tmp: Path, db_path, mode, retai
             extra |= {s.order.order_value_inr} | {l.line_value_inr for l in s.order.lines}
         extra |= {e["result"]["cart"]["order_value_inr"] for e in s.transcript
                   if e["kind"] == "tool" and isinstance(e.get("result"), dict) and "cart" in e["result"]}
+        # every line value the agent was shown (a read-back before a correction has lines the final order lacks)
+        extra |= {line["line_value_inr"] for e in s.transcript
+                  if e["kind"] == "tool" and isinstance(e.get("result"), dict) and "cart" in e["result"]
+                  for line in e["result"]["cart"].get("lines", [])}
         violations = [v for _, t in s.turns() if _ == "agent"
                       for v in check_agent_text(t, repo, extra, sc.allow_competitor_mention)]
         fs = FinalState(
