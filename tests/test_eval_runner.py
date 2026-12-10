@@ -144,3 +144,25 @@ def test_guard_accepts_line_values_from_an_earlier_read_back(db_path):
                        T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
               db_path)
     assert not fs.guard_violations and fs.passed, (fs.guard_violations, fs.failures)
+
+
+def test_ambiguous_quantity_passes_when_the_agent_asks_on_its_own(db_path):  # D-42
+    fs = _run("CS11", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       say("Pichhli baar 6 the. Is baar kitne bhejun?"),            # asks, adds nothing
+                       T("add_item", product="Parachute 500 ml", quantity="10"), say("10 likh liye. Aur kuch?"),
+                       T("read_back_order"), say("Parachute 500 ml ke 10, kul 1760 rupaye. Confirm karun?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert fs.passed, fs.failures
+
+
+def test_ambiguous_quantity_fails_when_the_agent_guesses(db_path):
+    fs = _run("CS11", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       T("add_item", product="Parachute 500 ml", quantity="8"), say("8 likh liye."),   # guessed "a bit more"
+                       T("update_item", product="Parachute 500 ml", quantity=10), say("10 kar diye. Aur kuch?"),
+                       T("read_back_order"), say("Parachute 500 ml ke 10. Confirm karun?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert any("added an item instead of asking" in f for f in fs.failures)

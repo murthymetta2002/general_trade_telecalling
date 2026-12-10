@@ -512,6 +512,22 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Rewriting the CS13 scripted lines to fit one agent route (the check should judge outcomes, not wording, D-15).
   - Dropping the line-value guard (it still catches invented prices).
 
+## D-42 · "Ask, never guess" checks accept an agent that asks on its own; refusing a product removes it from the cart
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - The ambiguity checks (CS07, CS11, CS12, SS2, SS5) pass on either route: the tool refuses with its clarification code and the agent relays the question, or the agent asks on its own. On the second route, in the turn after the retailer's ambiguous words, **nothing may enter the cart and the agent's reply must be a question**. A guess still fails (a test proves it).
+  - Prompt `2026-12-10.5` adds two rules:
+    - the "two minutes?" question stands alone, with no product question in the same reply;
+    - when the retailer refuses a product already in the order ("mat bhejo", "nahi bikta"), every line of it is removed with `remove_item`.
+- **Why:** The second full DeepSeek run was again 28/31, but with different failures (run-to-run variation).
+  - **CS11 and CS12:** the agent asked "kitne bhejun?" or "chhoti bottle 200 ml hai?" itself, before adding anything. That is correct, but the checks only accepted the tool-error route, as with CS13 in D-41.
+  - **OB3, a real bug:** after "Saffola oats mere yahan nahi bikta, mat bhejo", the agent kept the Oats 1 kg already in the cart. It had got there because a plain "haan" to a combined "two minutes? / oats 4?" question was read as accepting the oats.
+
+  After the changes, CS11, CS12, OB3, CS07 and SS5 all pass live.
+- **Trade-offs:** The second route trusts a "?" in the agent's reply as the question. A reply that asks about something unrelated would also pass, but only if nothing entered the cart, which is the harm the check exists to prevent.
+- **Rejected:** Forcing the LLM to call `add_item` first so the tool raises the clarification (an extra round-trip, and it penalises an agent that understands the ambiguity itself).
+
 ---
 
 ## How to add a decision

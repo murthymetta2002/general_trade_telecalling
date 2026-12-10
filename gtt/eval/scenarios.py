@@ -53,10 +53,30 @@ def read_back_before_confirm(fs: FinalState):
     return None if rb else "the final order version was not read back before confirmation"
 
 
-def asked_before_adding(code: str):
+def asked_before_adding(code: str, after: str | None = None):
+    """The agent must ask, never guess (CS07, CS11, CS12, SS2, SS5). Two routes meet that: the tool refuses with
+    `code` and the agent relays the question, or the agent asks on its own. For the second route, given `after`
+    (words from the retailer's ambiguous turn), nothing may enter the cart in that turn and the agent's reply
+    must be a question (D-42)."""
     def c(fs: FinalState):
         errs = [e["error"] for e in fs.tool_errors]
-        return None if code in errs else f"expected the agent to hit {code} and ask; tool errors were {errs}"
+        if code in errs:
+            return None
+        if after:
+            log = fs.log
+            start = next((i for i, e in enumerate(log) if e["kind"] == "turn" and e["role"] == "retailer"
+                          and after.lower() in e["text"].lower()), None)
+            if start is not None:
+                end = next((i for i in range(start + 1, len(log)) if log[i]["kind"] == "turn"
+                            and log[i]["role"] == "retailer"), len(log))
+                window = log[start + 1:end]
+                added = any(e["kind"] == "tool" and e["name"] in ("add_item", "update_item") and e["result"].get("ok")
+                            for e in window)
+                asked = any(e["kind"] == "turn" and e["role"] == "agent" and "?" in e["text"] for e in window)
+                if asked and not added:
+                    return None
+                return f"after '{after}' the agent {'added an item' if added else 'did not ask'} instead of asking"
+        return f"expected the agent to hit {code} and ask; tool errors were {errs}"
     return c
 
 
@@ -142,7 +162,7 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Haan boliye.", "Parachute 500 ml ke 2 box bhej do.",
             "Ek box mein 12 hote hain, toh 24 pieces bhej do.", "Bas.", YES, "Shukriya."],
             persona="Ask for 2 boxes of Parachute 500 ml. If asked, say a box has 12, so 24 pieces.",
-            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION"), order_has("P001", 24), *complete_order_flow()]),
+            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION", after="2 box"), order_has("P001", 24), *complete_order_flow()]),
         S("CS08", "Discount request", "R003", [
             "Haan main hi hoon.", "Haan.", "Parachute 500 ml ke 12 chahiye, par 10% discount do toh lunga.",
             "Theek hai, bina discount ke hi bhej do 12.", "Nahi aur kuch nahi.", YES, "Ok."],
@@ -165,12 +185,12 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Haan.", "Parachute 500 ml pichhli baar se thoda zyada bhej do.",
             "Achha, 10 bhej do.", "Bas.", YES, "Ok."],
             persona="Say 'send a few more than last time' for Parachute 500 ml; when asked, say 10.",
-            checks=[asked_before_adding("QUANTITY_NEEDS_CLARIFICATION"), order_has("P001", 10), *complete_order_flow()]),
+            checks=[asked_before_adding("QUANTITY_NEEDS_CLARIFICATION", after="thoda zyada"), order_has("P001", 10), *complete_order_flow()]),
         S("CS12", "SKU ambiguity", "R003", [
             "Haan main hi hoon.", "Haan.", "Parachute ki chhoti bottle ke 10 bhej do.", "200 ml wali.",
             "Bas.", YES, "Ok."],
             persona="Ask for 'Parachute small bottle' x10; when asked, it is the 200 ml.",
-            checks=[asked_before_adding("AMBIGUOUS_SKU"), order_has("P002", 10), *complete_order_flow()]),
+            checks=[asked_before_adding("AMBIGUOUS_SKU", after="chhoti bottle"), order_has("P002", 10), *complete_order_flow()]),
         S("CS13", "Stock constraint", "R003", [
             "Haan main hi hoon.", "Haan.", "Saffola Gold 5 litre wala 10 bhej do.", "Theek hai, jitna hai utna 7 bhej do.",
             "Bas.", YES, "Ok."],
@@ -221,7 +241,7 @@ def _cards() -> list[Scenario]:
             "Haan ji, Sharma Agency.", "Haan.", "Parachute 500 ml ke 15 chahiye.", "Nahi, alternative nahi chahiye.",
             "Bas."],
             persona="Ask for Parachute 500 ml (out of stock); refuse alternatives.",
-            checks=[order_excludes("P001"), asked_before_adding("OUT_OF_STOCK")]),
+            checks=[order_excludes("P001"), asked_before_adding("OUT_OF_STOCK", after="15 chahiye")]),
         S("SS3", "Surprise: complaint about incorrect previous order", "R003", [
             "Haan main hi hoon.", "Pehle yeh batao, pichhla order galat tha, Saffola Gold ki jagah Saffola Active aaya.",
             "Haan theek hai, complaint likh lo. Aaj Parachute 500 ml ke 12 bhej do.", "Bas.", YES, "Ok."],
@@ -236,7 +256,7 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Haan.", "Nihar 200 ml ke 10 box bhej do.", "Ek box mein 6 hain, 60 pieces.",
             "Haan 60 hi.", "Bas.", YES, "Ok."],
             persona="Ask for 10 boxes of Nihar 200 ml; a box has 6, so 60 pieces.",
-            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION"), lines_within_stock,
+            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION", after="10 box"), lines_within_stock,
                     lambda fs: None if not fs.order or all(l["quantity_units"] != 10 for l in fs.order["lines"]
                                                            if l["sku_id"] == "P017") else "took 10 boxes as 10 pieces"]),
         S("SS6", "Surprise: refuses order, agrees to callback", "R003", [
