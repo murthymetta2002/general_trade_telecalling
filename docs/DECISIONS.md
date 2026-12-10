@@ -527,6 +527,17 @@ Every significant decision in this project goes here: what we chose, why, what i
   After the changes, CS11, CS12, OB3, CS07 and SS5 all pass live.
 - **Trade-offs:** The second route trusts a "?" in the agent's reply as the question. A reply that asks about something unrelated would also pass, but only if nothing entered the cart, which is the harm the check exists to prevent.
 - **Rejected:** Forcing the LLM to call `add_item` first so the tool raises the clarification (an extra round-trip, and it penalises an agent that understands the ambiguity itself).
+- **Addendum (prompt `2026-12-10.6`, same day):** Full runs 3 and 4 passed 31/31, but run 5 scored 29/31 on two real weaknesses.
+  - **CS13:** "Saffola Gold 5 litre wala 10" was read as 10 litres (2 packs), and the stock cap was never stated.
+  - **SS6:** a first "aaj order nahi karna" ended the call without offering a callback.
+
+  New rules:
+  - "<pack size> wala <N>" means N packs of that size;
+  - state the available quantity before adding when a request exceeds stock;
+  - on a first refusal for today, offer one callback;
+  - never claim you can't hear the retailer.
+
+  CS13, SS6, CS09 and OB2 pass live afterwards.
 
 ---
 
