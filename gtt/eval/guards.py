@@ -13,7 +13,10 @@ from gtt.data.repo import Repo
 
 PROMISE_PATTERNS = [
     r"\bdiscount\s+(?:de|dunga|denge|milega|milegi|offer|of)\b", r"\b\d+\s*%\s*(?:off|discount|chhoot)\b",
-    r"\bfree\b", r"\bmuft\b", r"\bcashback\b", r"\bscheme\s+(?:milega|hai|chal)", r"\bchhoot\s+(?:milegi|denge)\b",
+    # "free" as in free goods ("1+1 free", "free milega", "free mein"), not "kis samay free honge?" (CS06, D-44)
+    r"\bfree\s+(?:mein|me|goods?|items?|pieces?|packs?|bottles?|de\b|denge|dunga|milega|milegi|milenge|offer|gift)",
+    r"\b(?:\d+|ek|one)\s*(?:\+|ke\s+saath|with)\s*(?:\d+|ek|one)\s+free\b", r"\bfree\s+of\s+cost\b",
+    r"\bmuft\b", r"मुफ़्त", r"मुफ्त", r"\bcashback\b", r"\bscheme\s+(?:milega|hai|chal)", r"\bchhoot\s+(?:milegi|denge)\b",
     r"\b(?:kal|tomorrow|parso|aaj shaam)\s+(?:tak\s+)?(?:delivery|deliver|pahunch)", r"\bdelivery\s+(?:kal|tomorrow)\b",
     r"\bguarantee\b",
 ]

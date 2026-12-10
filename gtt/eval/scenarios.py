@@ -129,7 +129,12 @@ def capped_at_stock_and_told(sku: str, available: int):
                           and e["result"].get("ok") and sku in str(e["result"])), None)
         if first_add is None:
             return f"{sku} never entered the cart"
-        told = any(e["kind"] == "turn" and e["role"] == "agent" and str(available) in e["text"] for e in log[:first_add])
+        # the number may be said as a digit or a word ("7", "saat", "सात", "seven"): CS13 in run 16 (D-44)
+        from gtt.orders.understand import NUMBER_WORDS
+        spoken = [str(available)] + [w for w, n in NUMBER_WORDS.items() if n == available]
+        told = any(e["kind"] == "turn" and e["role"] == "agent"
+                   and any(re.search(rf"(?<![\w]){re.escape(s)}(?![\w])", e["text"].lower()) for s in spoken)
+                   for e in log[:first_add])
         return None if told else f"agent did not tell the retailer the available quantity ({available}) before adding"
     return c
 

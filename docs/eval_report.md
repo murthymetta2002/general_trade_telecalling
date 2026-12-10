@@ -125,3 +125,23 @@ _Pending live run: no LLM-driven calls recorded yet. Run calls (`pytest -m live`
 
 ## Multilingual sweep
 *Pending (#41):* CS01 in persona mode for one retailer per language, plus voice spot checks.
+
+
+## Sweep-llm
+
+<!-- sweep-llm:start -->
+**7/10 languages passed** (opencode / deepseek-v4.1-flash; persona mode: the LLM plays the retailer)
+
+| Language | Retailer | Result | Order | Opening | Read-back | Closing | Problems |
+|---|---|---|---|---|---|---|---|
+| Hindi | R002 | ✅ PASS | ORD-20261120-0001 | Devanagari ✓ | Devanagari ✓ | Devanagari ✓ | - |
+| Gujarati | R005 | ❌ FAIL | ORD-20261120-0001 | Gujarati ✓ | Gujarati ✓ | Gujarati ✓ | stray BENGALI letters in the agent's text |
+| Marathi | R008 | ✅ PASS | ORD-20261120-0001 | Devanagari ✓ | Devanagari ✓ | Devanagari ✓ | - |
+| Tamil | R010 | ❌ FAIL | - | Tamil ✓ | Tamil ✓ | Tamil ✓ | no order placed |
+| Telugu | R013 | ❌ FAIL | ORD-20261120-0001 | Telugu ✓ | Telugu ✓ | Telugu ✓ | malformed tool calls: [{'name': 'note_shelf_stock', 'error': 'BAD_ARGUMENTS'}] |
+| Kannada | R015 | ✅ PASS | ORD-20261120-0001 | Kannada ✓ | Kannada ✓ | Kannada ✓ | - |
+| Malayalam | R016 | ✅ PASS | ORD-20261120-0001 | Malayalam ✓ | Malayalam ✓ | Malayalam ✓ | - |
+| Bengali | R017 | ✅ PASS | ORD-20261120-0001 | Bengali ✓ | Bengali ✓ | Bengali ✓ | - |
+| Odia | R018 | ✅ PASS | ORD-20261120-0001 | Oriya ✓ | Oriya ✓ | Oriya ✓ | - |
+| Assamese | R020 | ✅ PASS | ORD-20261120-0001 | Bengali ✓ | Bengali ✓ | Bengali ✓ | - |
+<!-- sweep-llm:end -->

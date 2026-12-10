@@ -262,3 +262,14 @@ def test_marking_the_real_retailer_as_wrong_person_fails_any_card_but_cs15(db_pa
                        T("end_call", outcome="WRONG_PERSON")], db_path)
     assert "the real retailer was recorded as a WRONG_PERSON" in fs.failures
     assert SCENARIOS["CS15"].wrong_person_expected and not SCENARIOS["SS5"].wrong_person_expected
+
+
+def test_stock_cap_said_as_a_word_counts_as_told(db_path):  # D-44 (CS13, run 16: "सिर्फ़ सात पैक")
+    fs = _run("CS13", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       T("check_stock", product="Saffola Gold 5 litre"), say("Saffola Gold 5 litre सिर्फ़ सात पैक हैं। सात भेज दूँ?"),
+                       T("add_item", product="Saffola Gold 5 litre", quantity="7"), say("Sat likh liye. Aur kuch?"),
+                       T("read_back_order"), say("Saffola Gold 5 litre ke saat, kul 5740 rupaye. Confirm?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert fs.passed, fs.failures
