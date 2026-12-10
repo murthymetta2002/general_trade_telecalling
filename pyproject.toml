@@ -10,6 +10,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+browser = ["playwright"]
 
 [tool.setuptools.packages.find]
 include = ["gtt*"]
@@ -22,8 +23,9 @@ testpaths = ["tests"]
 markers = [
   "scenarios: end-to-end call scenarios (slow, may call the LLM)",
   "live: needs real API keys",
+  "browser: drives the console in headless Chromium (pip install -e .[browser]; python -m playwright install chromium)",
 ]
-addopts = "-m 'not live'"
+addopts = "-m 'not live and not browser'"   # browser tests: pytest -m browser
 
 [build-system]
 requires = ["setuptools>=68"]

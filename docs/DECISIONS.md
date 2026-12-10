@@ -322,7 +322,7 @@ Every significant decision in this project goes here: what we chose, why, what i
   - A confidence score across intents: harder to explain and test than explicit evidence rules.
 
 ## D-32 · Browser tests for the console: Playwright (Python), headless Chromium, rule-based agent, ubuntu-only in CI
-**Status:** Proposed · 2026-12-09 (story #63; build not started)
+**Status:** Accepted · 2026-12-10 (built in #63: `tests/test_browser.py`, CI job `browser`)
 
 - **Decision:** End-to-end tests of `/console` use Playwright for Python with headless Chromium.
   - **Setup:** a pytest fixture starts uvicorn on a throwaway database copy, and the tests run against the rule-based agent (D-30), so every flow is deterministic and needs no key.
@@ -341,6 +341,7 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Cypress or Playwright for Node (a second language and toolchain for one page).
   - Screenshot-diff visual testing (brittle for a page whose content changes on every run).
   - Running on all three OSes (macOS minutes cost 10× on a private repo, for no extra coverage).
+- **Addendum (PR #73 review):** browser tests are **deselected by default** (`-m 'not live and not browser'`), so plain `pytest` never starts Chromium or uvicorn; `pytest -m browser` runs them. In CI `GTT_REQUIRE_BROWSER=1` turns a missing Playwright or Chromium into a failure rather than a skip, and the job checks that at least 10 browser tests passed. Each test gets a fresh database copy and call manager. The failure-screenshot hook lives in `tests/conftest.py`, the only place pytest loads hooks from. The 1 s cart budget is timed in the page (`performance.now()` from the `/say` response to a MutationObserver seeing the cart change), so runner speed and Playwright polling don't count. CI requires every *collected* browser test to pass, rather than a fixed count.
 
 ## D-33 · Host the rule-based demo on Render (one long-running web service), not Vercel
 **Status:** Accepted · 2026-12-09
