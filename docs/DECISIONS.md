@@ -198,7 +198,7 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Rejected:** Random UUID order IDs (harder for distributors to read out on the phone).
 
 ## D-23 · Default LLM model is a placeholder until the Day-1 spike
-**Status:** Proposed · 2026-12-09
+**Status:** Superseded by D-36 · 2026-12-09
 
 - **Decision:** `GTT_LLM_MODEL` defaults to `gemini-2.5-flash` in `.env.example`. The real choice is made when the Gemini key is available, by running the scenario suite and measuring latency (#24 spike).
 - **Why:** No key was available during the autonomous build session, so the Gemini adapter is exercised only through a scripted stand-in.
