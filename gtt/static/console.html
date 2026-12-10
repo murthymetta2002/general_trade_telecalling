@@ -93,7 +93,9 @@
       <input type="text" id="saytext" placeholder="Retailer says…" onkeydown="if(event.key==='Enter')sendSay()" disabled>
       <button class="primary" id="saybtn" onclick="sendSay()" disabled>Send</button>
       <button id="hangbtn" onclick="hangup()" disabled>Hang up</button>
+      <label title="Dialling opens a voice call: the agent speaks and listens (Sarvam, or the browser's own speech without a key)"><input type="checkbox" id="voiceon"> voice</label>
     </div>
+    <div id="voicebar" class="muted" style="display:none;padding:2px 12px 6px;font-size:11px"><span id="vstate">mic off</span> <span id="vlat"></span></div>
   </section>
 
   <section id="side">
@@ -156,6 +158,7 @@ async function dial(contact) {
       simulate: $('noanswer').checked ? 'no_answer' : 'answer' }) });
     toast(`${r.dial.status} · ${r.dial.code}: ${r.dial.message}`, 6000);
     if (r.call) selectCall(r.call.call_id, r.call);   // show the new call at once, from the dial response
+    if (r.call && $('voiceon').checked) Voice.begin(r.call);   // #38: dialling opens a voice call
     loadPlan(); if (activeTab === 'dials') renderPane();
     return r;
   } catch (e) { toast('Dial failed: ' + e.message, 8000); return null; }
@@ -165,6 +168,7 @@ async function dial(contact) {
 // Switch the live panel to another call. Never leave the previous call on screen with a live reply box: show the
 // new call's state if we have it (dial response), otherwise an empty "connecting" panel until its first snapshot.
 function selectCall(id, initial) {
+  if (typeof Voice !== 'undefined' && Voice.on && Voice.call !== id) Voice.stop();   // voice follows one call only
   current = id;
   state.call = initial || null;
   if (initial) renderCall();
@@ -183,7 +187,7 @@ async function sendSay() {
   } catch (e) { toast(e.message); }
   finally { $('saytext').disabled = $('saybtn').disabled = false; $('saytext').focus(); }
 }
-async function hangup() { if (current) await api(`/calls/${current}/hangup`, { method: 'POST' }).catch(e => toast(e.message)); }
+async function hangup() { Voice.stop(); if (current) await api(`/calls/${current}/hangup`, { method: 'POST' }).catch(e => toast(e.message)); }
 
 function renderCall() {
   const c = state.call;
@@ -279,6 +283,87 @@ function showCard(p) {
 }
 function useLine(li) { $('saytext').value = li.textContent; li.classList.add('used'); $('saytext').focus(); }
 
+
+// ---------------------------------------------------------------- voice (#32, #33, #34, #38)
+// Server mode (SARVAM_API_KEY set): an energy VAD cuts one utterance, it is posted to /calls/{id}/voice and the
+// reply's audio is played. Browser mode (no key): the browser's SpeechRecognition and speechSynthesis.
+// Barge-in: speech detected while the agent is talking stops its audio at once (D-45).
+const Voice = {
+  on: false, server: null, codes: {}, audio: null, stream: null, ctx: null, rec: null, sr: null, busy: false,
+  async status() { if (this.server === null) { const s = await api('/voice/status'); this.server = s.server_speech; this.codes = s.browser_codes; } },
+  show(t) { $('voicebar').style.display = 'block'; $('vstate').textContent = t; },
+  async begin(call) {
+    await this.status(); this.on = true; this.call = call.call_id; this.lang = call.language;
+    this.show(this.server ? 'voice: Sarvam STT/TTS' : 'voice: browser speech (no Sarvam key)');
+    const opening = (call.transcript.filter(t => t.role === 'agent').pop() || {}).text;
+    if (this.server) { await this.mic(); if (opening) this.playServer(await api(`/calls/${call.call_id}/speak`, { method: 'POST', body: JSON.stringify({ text: opening }) })); }
+    else { this.listenBrowser(); if (opening) this.sayBrowser(opening); }
+  },
+  stop() { this.on = false; this.halt(); if (this.sr) { this.sr.onend = null; this.sr.abort(); }
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop()); this.stream = null; this.show('mic off'); },
+  halt() { if (this.audio) { this.audio.pause(); this.audio = null; } if (window.speechSynthesis) speechSynthesis.cancel(); },
+  talking() { return (this.audio && !this.audio.paused) || (window.speechSynthesis && speechSynthesis.speaking); },
+  bargeIn() { if (this.talking()) { this.halt(); this.bargeAt = performance.now(); $('vlat').textContent = 'barge-in: agent stopped'; } },
+  playServer(r) {
+    if (!r || !r.audio_b64) { if (r && r.tts_error) toast('TTS failed, reply shown as text: ' + r.tts_error); return; }
+    this.halt(); this.audio = new Audio('data:audio/wav;base64,' + r.audio_b64); this.audio.play().catch(() => {});
+  },
+  // ---- server mode: mic + energy VAD + MediaRecorder per utterance
+  async mic() {
+    if (this.stream) return;
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    this.ctx = new AudioContext(); const an = this.ctx.createAnalyser(); an.fftSize = 1024;
+    this.ctx.createMediaStreamSource(this.stream).connect(an);
+    const buf = new Float32Array(an.fftSize); let loud = 0, quiet = 0, speaking = false;
+    const tick = () => {
+      if (!this.stream) return;
+      an.getFloatTimeDomainData(buf); const rms = Math.sqrt(buf.reduce((a, x) => a + x * x, 0) / buf.length);
+      const thr = this.talking() ? 0.06 : 0.02;          // higher while the agent talks: its own echo is not speech
+      if (rms > thr) { loud++; quiet = 0; } else { quiet++; loud = 0; }
+      if (!speaking && loud >= 4 && !this.busy) { speaking = true; this.bargeIn(); this.startRec(); this.show('listening…'); }
+      if (speaking && quiet >= 45) { speaking = false; this.stopRec(); }   // ~0.75 s of silence ends the turn
+      requestAnimationFrame(tick);
+    };
+    tick();
+  },
+  startRec() { this.chunks = []; this.rec = new MediaRecorder(this.stream); this.rec.ondataavailable = e => this.chunks.push(e.data);
+    this.rec.onstop = () => this.send(new Blob(this.chunks, { type: this.rec.mimeType || 'audio/webm' })); this.rec.start(); this.t0 = performance.now(); },
+  stopRec() { if (this.rec && this.rec.state === 'recording') this.rec.stop(); },
+  async send(blob) {
+    if (!this.on || blob.size < 2000) return this.show('listening… (too short, ignored)');
+    this.busy = true; this.show('agent thinking…'); const t0 = performance.now();
+    try {
+      const unclear = $('unclear').checked ? '?asr_confidence=0.3' : ''; $('unclear').checked = false;
+      const r = await fetch(`/calls/${this.call}/voice${unclear}`, { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] }, body: blob });
+      const body = await r.json(); if (!r.ok) throw new Error(body.detail || r.statusText);
+      const l = body.latency; $('vlat').textContent = `heard “${body.heard ?? '—'}” · STT ${l.stt_ms} · agent ${l.agent_ms} · TTS ${l.tts_ms} · round trip ${Math.round(performance.now() - t0)} ms`;
+      this.playServer(body);
+      if (body.call.ended) { this.audio && (this.audio.onended = () => this.stop()); if (!this.audio) this.stop(); }
+      else this.show('your turn — speak');
+    } catch (e) { toast('Voice turn failed: ' + e.message); this.show('your turn — speak'); }
+    finally { this.busy = false; }
+  },
+  // ---- browser mode (no key)
+  listenBrowser() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast('This browser has no speech recognition: type the retailer\'s side'); return; }
+    this.sr = new SR(); this.sr.lang = this.codes[this.lang] || 'en-IN'; this.sr.interimResults = false; this.sr.continuous = false;
+    this.sr.onspeechstart = () => this.bargeIn();
+    this.sr.onresult = async e => {
+      const text = e.results[0][0].transcript, conf = e.results[0][0].confidence;
+      const t0 = performance.now(); this.show('agent thinking…');
+      try {
+        const r = await api(`/calls/${this.call}/say`, { method: 'POST', body: JSON.stringify({ text, asr_confidence: conf || null }) });
+        $('vlat').textContent = `heard “${text}” (confidence ${conf ? conf.toFixed(2) : 'n/a'}) · agent ${Math.round(performance.now() - t0)} ms`;
+        this.sayBrowser(r.reply); if (r.call.ended) this.on = false;
+      } catch (err) { toast(err.message); }
+    };
+    this.sr.onend = () => { if (this.on) setTimeout(() => { try { this.sr.start(); } catch (_) {} }, 150); };
+    this.sr.start(); this.show('listening (browser speech)…');
+  },
+  sayBrowser(text) { if (!window.speechSynthesis || !text) return; const u = new SpeechSynthesisUtterance(text);
+    u.lang = this.codes[this.lang] || 'en-IN'; speechSynthesis.cancel(); speechSynthesis.speak(u); },
+};
 // ---------------------------------------------------------------- websocket
 function connect() {
   if (ws) { ws.onclose = null; ws.close(); }

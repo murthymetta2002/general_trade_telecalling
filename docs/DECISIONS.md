@@ -562,6 +562,38 @@ Every significant decision in this project goes here: what we chose, why, what i
   - **Safety net:** it no longer needs an empty outcome, because a neighbour asked "when is the owner in?" gets a CALLBACK first. It fires on an unverified call whose outcome text says wrong person, unless a WRONG_PERSON event already exists, and replaces CALLBACK as the outcome.
   - **Price guard:** order ids are removed before matching, so "450 ₹" and both ends of "10-12 rupaye" are checked again, and "rs" inside a word ("orders 3") no longer reads as rupees.
 
+## D-45 · Voice is turn-based over HTTP with a browser VAD, not a Pipecat/WebRTC stream
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** The browser listens with an energy VAD. Speech starts a `MediaRecorder` and about 0.75 s of silence ends the utterance. The clip is posted to `POST /calls/{id}/voice`, which runs Sarvam STT, then the **same `Agent.respond`** as text mode, then Sarvam TTS, and the browser plays the reply. Barge-in happens in the browser: speech detected while the agent's audio is playing stops it at once, and that utterance becomes the next turn. The VAD threshold is raised while the agent talks, so its own echo isn't taken as speech. Without `SARVAM_API_KEY`, the console uses the browser's `SpeechRecognition` and `speechSynthesis` and the existing `/say` endpoint, so voice also works with no keys. Ticking **voice** before dialling opens the call as a voice call: the agent's opening line is spoken and the mic starts (#38).
+- **Why:** There was one day left. Pipecat with SmallWebRTC, Silero VAD and streaming STT/TTS is a new dependency stack and a second server loop, and it would have to reproduce the turn locking, logging and tools the console already has. Turn-based HTTP reuses all of it, needs no new Python dependencies, and runs on the free Render host.
+- **Trade-offs:** There is no streaming, so a turn costs the full STT + agent + TTS time (measured in docs/latency.md). Barge-in is immediate for the audio, but what the retailer said during the agent's speech is only heard from the moment the VAD fired. An energy VAD is cruder than Silero in a noisy shop.
+- **Rejected:** Pipecat/WebRTC now (time). Server-side VAD on a WebSocket audio stream (a new protocol for little gain at this size). A Twilio phone number (#32 says no real phone numbers).
+
+## D-46 · Assamese speech: native STT, Bengali TTS voice as the fallback
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** STT always gets the explicit language code, including `as-IN`. TTS for Assamese uses `bn-IN` (`TTS_FALLBACK` in `gtt/voice.py`).
+- **Why:** The #52 spike showed all 10 languages round-trip through Sarvam except Assamese TTS, which needs beta access on every Bulbul model. Assamese and Bengali share the Eastern Nagari script, and the Bengali voice read the Assamese test sentence so that Assamese STT transcribed it back correctly, number included (docs/language_coverage.md).
+- **Trade-offs:** The accent and a few letters (ৰ, ৱ) are pronounced the Bengali way. That's acceptable for a demo but should be replaced with native `as-IN` once beta access is granted (a one-line change).
+- **Rejected:** Switching Assamese retailers to Hindi (they asked for Assamese, and the fallback works). A second TTS vendor for one language (a new key and integration for a marginal gain).
+
+## D-47 · Speech failures: ask once, then the #51 apology path; TTS failure falls back to text
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** Each Sarvam call is retried once on 429, 5xx or a network error (0.4 s pause); a 4xx other than 429 isn't retried. If STT still fails, or hears nothing, the agent asks the retailer to repeat in their language (a fixed line, no LLM turn). Two STT failures in a row go through the same `_degrade` path as an LLM failure: an apology, a TECH_FAILURE event, a CALLBACK, and the cart never confirmed. A TTS failure keeps the call going: the reply is shown as text and the failure is logged. `GTT_FAULT=stt` or `GTT_FAULT=tts` injects each failure, alongside the existing `GTT_FAULT=llm`.
+- **Why:** A single dropped utterance is normal on a phone line and shouldn't end a call. Two in a row means the line or the vendor is down, and #51 requires an apology, a callback and no half-placed order. A failed TTS loses nothing the retailer needs to decide on, because the operator sees the text.
+- **Trade-offs:** In a pure phone deployment, a TTS failure would be silence. This console-based prototype shows the text instead, and a phone deployment would need a pre-recorded apology clip.
+- **Rejected:** Ending the call on the first STT failure (too brittle). Retrying more than once (it would blow the latency budget).
+
+## D-48 · ASR confidence: pass the browser's confidence through; Sarvam gives none, so the quantity gates carry it
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** In browser-speech mode, the recogniser's confidence goes to `Agent.respond(asr_confidence=…)`, so a turn below 0.6 has its quantity repeated back before `add_item` accepts it (CS18, existing gate). Sarvam's REST STT returns no confidence, so in Sarvam mode the existing context heuristics carry it: more than 5× the last order (`quantity_spike_multiple`), and sound-alike pairs such as 15/50 when the partner fits the history much better. Both make `add_item` refuse until the retailer repeats the number in a later turn. `POST /calls/{id}/voice?asr_confidence=` lets a test or the operator mark a turn as unclear.
+- **Why:** The gates already exist in code (D-02), so voice only had to feed them. No product vocabulary boosting is available on the REST endpoint.
+- **Trade-offs:** In Sarvam mode, a misheard number that fits the history (12 heard as 13) passes unconfirmed. The final read-back (S4.6) is the last line of defence for it.
+- **Rejected:** Estimating confidence from a second STT pass (doubles cost and latency).
+
 ---
 
 ## How to add a decision

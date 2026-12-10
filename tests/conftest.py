@@ -26,7 +26,8 @@ def _no_real_llm_keys(request, monkeypatch):
     from gtt import config
     monkeypatch.setattr(config, "OPENCODE_API_KEY", None)
     monkeypatch.setattr(config, "GEMINI_API_KEY", None)
-    for var in ("OPENCODE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+    monkeypatch.setattr(config, "SARVAM_API_KEY", None)   # voice tests use a mocked Sarvam, never the real one
+    for var in ("OPENCODE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "SARVAM_API_KEY"):
         monkeypatch.setenv(var, "")   # also for subprocesses (python-dotenv won't override a set variable)
 
 

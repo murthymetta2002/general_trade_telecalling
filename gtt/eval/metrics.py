@@ -67,6 +67,8 @@ class CallMetrics:
     words: int = 0
     agent_chars: int = 0
     llm_latency_ms: list[int] = field(default_factory=list)
+    voice_latency_ms: list[int] = field(default_factory=list)   # end of speech -> reply audio ready (#34)
+    tech_failures: int = 0                                     # LLM / STT / TTS failures (#51)
     tool_calls: int = 0
     tool_refusals: int = 0
     tool_failures: int = 0
@@ -111,6 +113,10 @@ def call_metrics(entries: list[dict], repo: Repo, orders: OrderStore, store: Sto
             m.tool_failures += 1
         elif k == "latency" and e.get("stage") == "llm_turn_total_ms":
             m.llm_latency_ms.append(e["ms"])
+        elif k == "voice_latency":
+            m.voice_latency_ms.append(e["total_ms"])
+        elif k in ("llm_failure", "stt_failure", "tts_failure"):
+            m.tech_failures += 1
         elif k == "cross_sell_offered":
             m.cross_sell_offered = e["sku_id"]
     final = next((e for e in reversed(entries) if e["kind"] == "usage"), None)   # includes the goodbye turn
@@ -171,6 +177,7 @@ def aggregate(calls: list[CallMetrics]) -> dict:
     orders = [c for c in calls if c.order_id]
     offered = [c for c in calls if c.cross_sell_offered]
     lat = [x for c in calls for x in c.llm_latency_ms]
+    vlat = [x for c in calls for x in c.voice_latency_ms]
     durations_order = [c.duration_s for c in orders]
     costs = [cost_per_call(c, a) for c in calls]
     total_cost = sum(sum(x.values()) for x in costs)
@@ -198,6 +205,12 @@ def aggregate(calls: list[CallMetrics]) -> dict:
         "cost_per_order_inr": total_cost / len(orders) if orders else 0,
         "cost_breakdown_inr": {k: sum(x[k] for x in costs) / n for k in costs[0]},
         "voice_calls": sum(1 for c in calls if c.stt_audio_s),
+        "voice_latency_p50_ms": _pct(vlat, 0.5),
+        "voice_latency_p95_ms": _pct(vlat, 0.95),
+        "voice_turns": len(vlat),
+        "tech_failures": sum(c.tech_failures for c in calls),
+        "stt_audio_s_per_call": statistics.mean(c.stt_audio_s or c.duration_s for c in calls),
+        "tts_chars_per_call": statistics.mean(c.tts_chars for c in calls),
     }
 
 
@@ -220,6 +233,12 @@ def render(agg: dict, label: str) -> str:
           f"(p90 {agg['p90_duration_order_s'] / 60:.1f} min)") if agg["order_conversion"] else "n/a (no orders)",
          "estimated in text mode" if agg["voice_calls"] < agg["calls"] else "measured"),
         ("LLM latency per turn p50 / p95", f"{agg['latency_p50_ms']:,.0f} / {agg['latency_p95_ms']:,.0f} ms", "measured"),
+        ("Voice turn latency p50 / p95 (STT + agent + TTS)",
+         f"{agg['voice_latency_p50_ms']:,.0f} / {agg['voice_latency_p95_ms']:,.0f} ms over {agg['voice_turns']} turns"
+         if agg["voice_turns"] else "n/a (no voice calls in this run; see docs/latency.md)", "measured"),
+        ("STT audio / TTS characters per call", f"{agg['stt_audio_s_per_call']:.0f} s / {agg['tts_chars_per_call']:,.0f} chars",
+         "measured" if agg["voice_calls"] == agg["calls"] else "estimated in text mode"),
+        ("Technical failures (LLM / STT / TTS)", f"{agg['tech_failures']}", "measured"),
         ("Tool failures (bugs)", f"{f(agg['tool_failure_rate'])} of {agg['tool_calls']} tool calls", "measured"),
         ("Guardrail refusals (clarify, stock, read-back)", f(agg["guardrail_refusal_rate"]), "measured"),
         ("Escalation rate", f(agg["escalation_rate"]), "measured"),
