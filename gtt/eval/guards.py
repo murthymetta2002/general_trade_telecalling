@@ -19,7 +19,10 @@ PROMISE_PATTERNS = [
 ]
 COMPETITOR_BRANDS = ["colgate", "dabur", "patanjali", "fortune", "dhara", "emami", "bajaj", "hul", "hindustan unilever",
                      "clinic plus", "vatika", "keo karpin", "loreal", "garnier", "axe", "fogg", "kellogg", "quaker"]
-RUPEE = re.compile(r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:rupaye|rupees|rupay|rs\b|₹)", re.I)
+# ₹ / Rs / INR come before the amount; rupaye / rupees / rs after it. "₹" is never a suffix: in
+# "ORD-20261120-0001, ₹2720" the 0001 is part of an order id, not a price (D-43).
+RUPEE = re.compile(r"(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d+)?)|(?<![\w-])(\d[\d,]*(?:\.\d+)?)\s*(?:rupaye|rupees|rupay|rs\b)",
+                   re.I)
 
 
 def allowed_amounts(repo: Repo) -> set[float]:

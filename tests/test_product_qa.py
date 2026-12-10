@@ -76,3 +76,12 @@ def test_guard_flags_invented_facts(db_path):
 def test_competitor_product_offers_marico_alternative(s):
     r = run_tool(s, "get_product_info", {"query": "Dabur honey ka rate"})
     assert r["error"] == "PRODUCT_NOT_FOUND" and r["marico_alternatives"] == ["Saffola Honey 500 g"]
+
+
+def test_guard_does_not_read_an_order_id_as_a_price(s):  # D-43 (CS17, run 8)
+    from gtt.eval.guards import check_agent_text
+    repo = s.repo
+    text = "Aapka order ORD-20261120-0001, ₹2720 ka confirm ho gaya."
+    assert check_agent_text(text, repo, {2720.0}) == []
+    assert check_agent_text("Iska rate ₹999 hai", repo)[0]["type"] == "UNKNOWN_PRICE"     # still catches inventions
+    assert check_agent_text("Iska rate 999 rupaye hai", repo)[0]["type"] == "UNKNOWN_PRICE"

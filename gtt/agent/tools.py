@@ -478,6 +478,12 @@ def end_call(s: CallSession, outcome: str = "") -> dict:
     if s.cart.status not in ("CONFIRMED", "CANCELLED") and s.cart.lines:
         s.cart.cancel("call ended before confirmation")  # never a partial order
     s.ended = True
+    if (not s.identity_verified and s.outcome is None and outcome
+            and re.search(r"wrong (?:person|number|retailer)|not the (?:owner|retailer)|padosi|neighbou?r", outcome, re.I)):
+        # Safety net (D-43): the model closed a wrong-person call without verify_identity(False). Record it anyway,
+        # so ops sees that this number does not reach the retailer; nothing about the retailer is shared.
+        _event(s, "WRONG_PERSON", f"Person answering is not {s.retailer.retailer_name} (closed as: {outcome[:120]})")
+        s.outcome = "WRONG_PERSON"
     s.outcome = s.outcome or outcome or "ENDED"
     s.log("call_end", outcome=s.outcome, order_id=s.order.order_id if s.order else None,
           usage={**s.usage, **s.speech})  # NFR-13: per-call LLM tokens and speech usage

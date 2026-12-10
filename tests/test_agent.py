@@ -416,3 +416,16 @@ def test_dropped_connection_is_retried():
     from gtt.agent.llm import is_retryable
     assert is_retryable(httpx.ReadError("[WinError 10054] An existing connection was forcibly closed by the remote host"))
     assert is_retryable(httpx.ConnectTimeout("timed out"))
+
+
+def test_wrong_person_is_recorded_even_if_the_model_skips_verify_identity(dbcopy, tmp_path):  # D-43 (CS15, run 7)
+    s = make_session(dbcopy, tmp_path, "R003")
+    run_tool(s, "end_call", {"outcome": "Wrong person answered; no details shared, call ended politely"})
+    assert s.outcome == "WRONG_PERSON" and s.store.list_events(type="WRONG_PERSON")
+    s2 = make_session(dbcopy, tmp_path, "R003")
+    run_tool(s2, "end_call", {"outcome": "Retailer busy"})                       # not a wrong person: untouched
+    assert s2.outcome == "Retailer busy" and not s2.store.list_events(type="WRONG_PERSON", call_id=s2.call_id)
+    s3 = make_session(dbcopy, tmp_path, "R003")
+    run_tool(s3, "verify_identity", {"is_retailer": True})
+    run_tool(s3, "end_call", {"outcome": "wrong number earlier, now fine"})       # verified: never overridden
+    assert not s3.store.list_events(type="WRONG_PERSON", call_id=s3.call_id)
