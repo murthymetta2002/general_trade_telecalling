@@ -411,6 +411,14 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Holding the call's lock while rendering: it would freeze the live view for a whole agent turn, which can be seconds with an LLM.
   - Making the session connection thread-safe with a lock around every query: it touches every tool and the repository for no gain.
 
+## D-37 · Cancelling an already-cancelled order is a harmless no-op
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** `Cart.cancel()` returns `False` and changes nothing when the cart is already cancelled. `cancel_order` then answers `ok` with `already_cancelled: true` and writes no second log entry. Cancelling a confirmed order is still refused with `ORDER_CLOSED`.
+- **Why:** The PR #67 review found that a repeat cancel silently succeeded and appended a duplicate history entry. In a real call the retailer, or the LLM, can easily say "cancel it" twice. Refusing the second time would make the agent apologise for nothing; recording it twice would muddle the audit trail (NFR-08).
+- **Trade-offs:** The caller can't tell a first cancel from a repeat by `ok` alone; it must read `already_cancelled`.
+- **Rejected:** Raising an error on a repeat cancel (the agent would read a refusal aloud for something the retailer wanted).
+
 ---
 
 ## How to add a decision
