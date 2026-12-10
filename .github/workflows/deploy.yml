@@ -1,0 +1,77 @@
+# Every push to main: run all tests; only if they pass, publish the page on GitHub Pages.
+# A failing test stops the deploy, so the live link always runs code that passed.
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Scenario and language tests
+        run: node tests/run_tests.js
+      - name: Stress test (random calls, safety rules every turn)
+        run: node tests/stress_test.js 2000
+      - name: Parallel calls (97 calls at once must not affect each other)
+        run: node tests/parallel_test.js
+
+  # The order system: a local copy of the Worker and its database, started here (never the live one).
+  order-system:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Order system (wrong orders refused, no stock sold twice)
+        run: |
+          W="npx --yes wrangler@4.172.1"
+          C="--config tests/wrangler.order_test.toml"
+          $W d1 execute gt-orders-test --local $C --file worker/schema.sql -y
+          $W d1 execute gt-orders-test --local $C --file worker/seed.sql -y
+          $W dev --local $C --port 8787 --var ALLOWED_ORIGINS:http://localhost:8000 > wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -s localhost:8787/health > /dev/null && break; sleep 1; done
+          node tests/order_system_test.js http://localhost:8787 http://localhost:8000 || { cat wrangler.log; exit 1; }
+
+  deploy:
+    needs: [test, order-system]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the site folder (only what the page needs)
+        run: |
+          mkdir -p _site/data
+          cp index.html style.css app.js config.js _site/
+          cp -r engine lang voice _site/
+          cp data/data.js _site/data/
+          # The workbook scenarios, so the Tests tab can run them in the browser.
+          mkdir -p _site/tests && cp tests/scenarios.js _site/tests/
+          # Cache-busting: every deploy gets its own ?v= so browsers load the new files.
+          sed -i -E "s/\?v=[0-9]+/?v=${GITHUB_SHA::7}/g" _site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

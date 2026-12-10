@@ -1,1 +1,0 @@
-"""General Trade telecalling agent."""

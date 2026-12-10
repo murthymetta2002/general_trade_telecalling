@@ -1,0 +1,10 @@
+# A local copy of the Worker and its database, for tests/order_system_test.js (CI and your own machine).
+# Never deployed: the database id is a placeholder and only exists in wrangler's local folder.
+name = "gt-orders-test"
+main = "../worker/worker.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "ORDERS"
+database_name = "gt-orders-test"
+database_id = "00000000-0000-0000-0000-000000000000"

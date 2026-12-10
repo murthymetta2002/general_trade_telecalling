@@ -1,0 +1,26 @@
+# Production Worker for https://murthymetta2002.github.io/general_trade_telecalling/
+# Deploy from the repository root:   npx wrangler deploy --config worker/wrangler.toml
+#
+# API keys are NOT kept here. Store them as Cloudflare secrets (encrypted, never in git):
+#   npx wrangler secret put SARVAM_API_KEY --config worker/wrangler.toml
+#   npx wrangler secret put GEMINI_API_KEY --config worker/wrangler.toml
+# For `wrangler dev` on your own machine, put them in worker/.dev.vars (ignored by git).
+name = "gt-voice-agent"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false   # no extra per-version URLs: only the one address above serves the Worker
+
+[vars]
+# Only these sites may call the Worker (scheme + host, no path). Comma-separated.
+ALLOWED_ORIGINS = "https://murthymetta2002.github.io,http://localhost:8765"
+
+# The orders table (Cloudflare D1). Create it once with:
+#   npx wrangler d1 create gt-orders
+# then paste the database_id it prints below, and load the tables:
+#   npx wrangler d1 execute gt-orders --remote --config worker/wrangler.toml --file worker/schema.sql
+#   npx wrangler d1 execute gt-orders --remote --config worker/wrangler.toml --file worker/seed.sql
+[[d1_databases]]
+binding = "ORDERS"
+database_name = "gt-orders"
+database_id = "daad9a9a-5b01-4bad-a85e-6d48b89a3db4"
