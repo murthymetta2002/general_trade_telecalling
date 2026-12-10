@@ -44,6 +44,13 @@ python -m gtt.eval.run --scenario CS01 --mode persona
 python -m gtt.eval.metrics                       # metrics section of docs/eval_report.md from call logs
 ```
 
+## Voice
+Tick **voice** in the console, then dial: the agent speaks first and listens, and you can interrupt it (barge-in).
+- **With `SARVAM_API_KEY`:** Sarvam STT (`saaras:v3`) and TTS (`bulbul:v3`) in all 10 dataset languages. Assamese is spoken with the Bengali voice until Sarvam grants `as-IN` access (D-46). Per-turn latency is shown under the reply box and logged.
+- **Without a key:** the browser's own speech recognition and voices (Chrome or Edge), using the same agent.
+- `python -m gtt.voice --spike` re-checks language coverage ([docs/language_coverage.md](docs/language_coverage.md)). `python -m gtt.voice --bench` measures 10 voice calls end to end ([docs/latency.md](docs/latency.md)).
+- `GTT_FAULT=stt`, `tts` or `llm` injects failures (D-47). Demo script and fallback plan: [docs/DEMO.md](docs/DEMO.md).
+
 ## Hosted demo (rule-based, no keys)
 `render.yaml` deploys the console as a Render web service (D-33): Render dashboard → **New → Blueprint** → this repository.
 - The host runs the rule-based agent (`GTT_LLM_PROVIDER=rules`) and holds no API keys.

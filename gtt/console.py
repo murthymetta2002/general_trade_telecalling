@@ -10,6 +10,9 @@ Endpoints (mounted by gtt.api):
   POST /calls                   dial (through the dialler gate) and start the agent; returns the call state
   POST /calls/{call_id}/say     the retailer's next words -> the agent's reply
   POST /calls/{call_id}/hangup  end the call (retailer hung up)
+  GET  /voice/status            whether server speech (Sarvam) is configured; the browser falls back to its own
+  POST /calls/{call_id}/voice   one recorded utterance (raw audio body) -> STT -> agent -> TTS (#32)
+  POST /calls/{call_id}/speak   TTS for a line the agent already said (the opening line)
   GET  /calls, /calls/{call_id} call summaries / full state
   GET  /presets                 the six surprise-scenario presets with live readiness checks (#40)
   WS   /ws?call_id=...          pushes {calls, call, events, orders} whenever anything changes (checked every 250 ms)
@@ -17,6 +20,7 @@ Endpoints (mounted by gtt.api):
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -27,23 +31,23 @@ from datetime import date as Date
 from pathlib import Path
 from typing import Callable
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from gtt import config
+from gtt import config, voice
 from gtt.agent.llm import LLMError, LLMProvider, get_provider
 from gtt.agent.orchestrator import Agent
 from gtt.agent.session import CallSession
 from gtt.agent.tools import cart_view, end_call
 from gtt.brain.brief import build_brief
 from gtt.data.load import connect
+from gtt.data.repo import Repo
 from gtt.dialler import Dialler, DialResult
 from gtt.orders.record import EXPORT_DIR, OrderStore
-from gtt.transcripts import LOG_DIR
 from gtt.presets import PresetStatus, check_presets
-from gtt.data.repo import Repo
 from gtt.store import Store
+from gtt.transcripts import LOG_DIR
 
 PAGE = Path(__file__).parent / "static" / "console.html"
 PUSH_INTERVAL_S = 0.25
@@ -190,6 +194,54 @@ def say(call_id: str, req: Say):
         finally:
             call.busy = False
     return {"reply": reply, "call": call.state()}
+
+
+class Speak(BaseModel):
+    text: str
+
+
+@router.get("/voice/status", tags=["voice"])
+def voice_status():
+    return {"server_speech": voice.available(), "browser_codes": voice.BROWSER_CODES,
+            "tts_fallback": voice.TTS_FALLBACK}
+
+
+@router.post("/calls/{call_id}/voice", tags=["voice"], summary="One recorded retailer utterance -> agent reply + audio")
+async def voice_say(call_id: str, request: Request, asr_confidence: float | None = None):
+    call = manager.get(call_id)
+    if call.session.ended:
+        raise HTTPException(409, "Call has ended")
+    if not voice.available():
+        raise HTTPException(503, "Server speech is not configured (no SARVAM_API_KEY): use the browser's speech")
+    audio = await request.body()
+    if not audio:
+        raise HTTPException(422, "Empty audio")
+    mime = request.headers.get("content-type", "audio/webm").split(";")[0]
+    ext = {"audio/wav": "wav", "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a"}.get(mime, "webm")
+
+    def run() -> dict:
+        with call.lock:
+            call.busy = True
+            try:
+                return voice.voice_turn(call.agent, audio, f"turn.{ext}", mime, asr_confidence=asr_confidence)
+            finally:
+                call.busy = False
+    out = await asyncio.to_thread(run)
+    return {**out, "call": call.state()}
+
+
+@router.post("/calls/{call_id}/speak", tags=["voice"], summary="TTS for a line the agent said (e.g. the opening)")
+def speak(call_id: str, req: Speak):
+    call = manager.get(call_id)
+    if not voice.available():
+        raise HTTPException(503, "Server speech is not configured")
+    try:
+        audio = voice.client().tts(req.text, call.session.language)
+    except voice.SpeechError as e:
+        call.session.log("tts_failure", error=str(e)[:200])
+        return {"audio_b64": None, "tts_error": str(e)[:200]}
+    call.session.speech["tts_chars"] += len(req.text)
+    return {"audio_b64": base64.b64encode(audio).decode(), "tts_error": None}
 
 
 @router.post("/calls/{call_id}/hangup", tags=["console"])
