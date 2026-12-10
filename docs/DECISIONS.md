@@ -512,34 +512,25 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Rewriting the CS13 scripted lines to fit one agent route (the check should judge outcomes, not wording, D-15).
   - Dropping the line-value guard (it still catches invented prices).
 
-## D-42 · "Ask, never guess" checks accept an agent that asks on its own; refusing a product removes it from the cart
-**Status:** Accepted · 2026-12-10
+## D-42 · "Ask, never guess" checks accept an agent that asks about the ambiguity itself; three kinds of "no"
+**Status:** Accepted · 2026-12-10 (revised after the PR #72 review)
 
 - **Decision:**
-  - The ambiguity checks (CS07, CS11, CS12, SS2, SS5) pass on either route: the tool refuses with its clarification code and the agent relays the question, or the agent asks on its own. On the second route, in the turn after the retailer's ambiguous words, **nothing may enter the cart and the agent's reply must be a question**. A guess still fails (a test proves it).
-  - Prompt `2026-12-10.5` adds two rules:
-    - the "two minutes?" question stands alone, with no product question in the same reply;
-    - when the retailer refuses a product already in the order ("mat bhejo", "nahi bikta"), every line of it is removed with `remove_item`.
-- **Why:** The second full DeepSeek run was again 28/31, but with different failures (run-to-run variation).
-  - **CS11 and CS12:** the agent asked "kitne bhejun?" or "chhoti bottle 200 ml hai?" itself, before adding anything. That is correct, but the checks only accepted the tool-error route, as with CS13 in D-41.
-  - **OB3, a real bug:** after "Saffola oats mere yahan nahi bikta, mat bhejo", the agent kept the Oats 1 kg already in the cart. It had got there because a plain "haan" to a combined "two minutes? / oats 4?" question was read as accepting the oats.
-
-  After the changes, CS11, CS12, OB3, CS07 and SS5 all pass live.
-- **Trade-offs:** The second route trusts a "?" in the agent's reply as the question. A reply that asks about something unrelated would also pass, but only if nothing entered the cart, which is the harm the check exists to prevent.
-- **Rejected:** Forcing the LLM to call `add_item` first so the tool raises the clarification (an extra round-trip, and it penalises an agent that understands the ambiguity itself).
-- **Addendum (prompt `2026-12-10.6`, same day):** Full runs 3 and 4 passed 31/31, but run 5 scored 29/31 on two real weaknesses.
-  - **CS13:** "Saffola Gold 5 litre wala 10" was read as 10 litres (2 packs), and the stock cap was never stated.
-  - **SS6:** a first "aaj order nahi karna" ended the call without offering a callback.
-
-  New rules:
-  - "<pack size> wala <N>" means N packs of that size;
-  - state the available quantity before adding when a request exceeds stock;
-  - on a first refusal for today, offer one callback;
-  - never claim you can't hear the retailer.
-
-  CS13, SS6, CS09 and OB2 pass live afterwards.
-
----
+  - **The check, `asked_before_adding(code, after, sku)`** (CS07, CS11, CS12, SS2, SS5), passes on either of two routes:
+    1. The tool refuses with its clarification code and the agent relays the question.
+    2. The agent asks on its own. This needs a reply that is a question **about the ambiguity**: it must contain a question marker (`?`, "kitne", "kaunsa", "कितने", "भेज दूँ"…) *and* a topic word for that code (quantity, unit, pack size or stock; `TOPIC_WORDS`), with the product added nothing before it. "Aur kuch chahiye?" doesn't count.
+  - **Where route 2 looks:** in scripted mode, the turn after the retailer's ambiguous words (`after`). With an LLM-played retailer those words won't match, so it falls back to the span from identity until the SKU first enters the cart. A test checks that every `after` phrase is still in its card's script.
+  - **Prompt history:** `2026-12-10.5` (commit `ed60250`) made the "two minutes?" question stand alone. `.6` added pack counts ("5 litre wala 10" = ten 5-litre packs), stating the stock cap before adding, and never claiming at the greeting that the retailer can't be heard. `.7` scoped that greeting rule (LOW_ASR_CONFIDENCE still governs unclear words later) and separated three kinds of "no":
+    1. **Refusing a product** removes exactly the lines the words refer to, and asks if the pack size is unclear.
+    2. **Declining today's order** gets one offer of a call another day; a second no closes.
+    3. **Clearly not interested** is respected at once, with no callback push.
+- **Why:** Full DeepSeek runs scored 28/31 twice, with different failures, then 31/31 twice (runs 3 and 4), then 29/31 (run 5). CS11 and CS12 failed a check narrower than its criterion: the agent had rightly asked first. OB3, CS13 and SS6 were real agent bugs (a refused product kept in the cart, pack count misread, no callback offered). The review then showed the first version of route 2 was too loose: any "?" passed, so an agent ignoring an out-of-stock request with "Aur kuch chahiye?" would have passed. It also only worked for scripted retailers, and the decline and remove rules overlapped. After `.7`, CS07, CS11, CS12, SS2, SS5, CS09, OB2, SS6 and OB3 all pass live.
+- **Trade-offs:**
+  - **Word lists:** `TOPIC_WORDS` and `QUESTION_MARKERS` can miss an unusual phrasing, which would fail a correct agent. That's the safe direction for a check that guards against guessing.
+  - **Parser vs. model:** the quantity parser was already right about "5 litre wala 10" (P007 × 10, now pinned by a test); the CS13 misread was the model's own reply, which the prompt addresses.
+- **Rejected:**
+  - Forcing the LLM through `add_item` so the tool raises every clarification (an extra round-trip, and it penalises an agent that sees the ambiguity itself).
+  - Matching the persona retailer's words with fuzzy text (brittle).
 
 ## How to add a decision
 Copy this template, use the next number, and add the line to the summary in README if it's significant.

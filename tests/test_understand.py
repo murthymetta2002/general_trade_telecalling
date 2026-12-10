@@ -117,3 +117,10 @@ def test_bare_quantity_still_inherits_context(repo, text):
 def test_devanagari_do_is_two_unless_it_follows_a_verb(repo):
     assert interpret("पैराशूट 500 ml के दो", repo, "R003")[0].qty == 2
     assert interpret("पैराशूट 500 ml के 12 भेज दो", repo, "R003")[0].qty == 12
+
+
+def test_pack_size_wala_count_is_a_count_of_packs(repo):  # CS13: the LLM misread this, the parser must not
+    line = interpret("Saffola Gold 5 litre wala 10 bhej do", repo, "R003")[0]
+    assert (line.sku_id, line.qty) == ("P007", 10)
+    line = interpret("10 litre Saffola Gold", repo, "R003")[0]   # README rule: litres of Saffola Gold = 1 L packs
+    assert (line.sku_id, line.qty) == ("P006", 10)
