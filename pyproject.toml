@@ -25,7 +25,7 @@ markers = [
   "live: needs real API keys",
   "browser: drives the console in headless Chromium (pip install -e .[browser]; python -m playwright install chromium)",
 ]
-addopts = "-m 'not live'"
+addopts = "-m 'not live and not browser'"   # browser tests: pytest -m browser
 
 [build-system]
 requires = ["setuptools>=68"]

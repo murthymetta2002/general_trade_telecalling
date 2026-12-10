@@ -88,7 +88,12 @@ jobs:
           python -m playwright install --with-deps chromium
 
       - name: Browser tests
-        run: python -m pytest -m browser -q
+        env:
+          GTT_REQUIRE_BROWSER: "1"      # a missing browser fails the job instead of skipping every test
+        run: |
+          python -m pytest -m browser -q -rs --junitxml=browser-junit.xml
+          # belt and braces: the job must have actually run browser tests
+          python -c "import xml.etree.ElementTree as E; s=E.parse('browser-junit.xml').getroot(); s=s if s.tag=='testsuite' else s[0]; n=int(s.get('tests'))-int(s.get('skipped'))-int(s.get('failures'))-int(s.get('errors')); print(n, 'browser tests passed'); assert n >= 10"
 
       - name: Screenshots of failures
         if: failure()
