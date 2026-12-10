@@ -271,3 +271,74 @@ def test_llm_failure_after_order_placed_keeps_order_outcome(dbcopy, tmp_path):
     assert s.order is not None and s.outcome == "ORDER_PLACED" and s.ended
     assert not s.store.list_events(type="TECH_FAILURE") and not s.store.list_events(type="CALLBACK")
     assert "call back" not in reply.lower() and "dobara" not in reply.lower()
+
+
+# Seed data at R003's distributor D001 (the dataset's CS03/CS13 facts)
+SAFFOLA_GOLD_5L, SAFFOLA_GOLD_5L_STOCK = "P007", 7        # "Low stock"
+LIVON_100ML = "P012"                                       # "Out of stock"
+
+
+def _product(result: dict, sku: str) -> dict:
+    hits = [p for p in result["products"] if p["sku_id"] == sku]
+    assert len(hits) == 1, (sku, [p["sku_id"] for p in result["products"]])
+    return hits[0]
+
+
+def test_check_stock_reports_the_mapped_distributors_stock(dbcopy, tmp_path):  # #25: every tool has a unit test
+    s = guarded(dbcopy, tmp_path)
+    r = run_tool(s, "check_stock", {"product": "Saffola Gold 5 litre"})
+    assert r["ok"] and len(r["products"]) == 1
+    p = _product(r, SAFFOLA_GOLD_5L)
+    assert (p["stock_status"], p["available_units"]) == ("Low stock", SAFFOLA_GOLD_5L_STOCK)
+    p = _product(run_tool(s, "check_stock", {"product": "Livon serum 100 ml"}), LIVON_100ML)
+    assert (p["stock_status"], p["available_units"]) == ("Out of stock", 0)
+    assert run_tool(s, "check_stock", {"product": "Colgate"})["error"] == "PRODUCT_NOT_FOUND"
+    s2 = guarded(dbcopy, tmp_path, verified=False)               # stock is public; purchase history is not (CS15)
+    p = _product(run_tool(s2, "check_stock", {"product": "Parachute 500 ml"}), "P001")
+    assert p["stock_status"] == "Available" and "bought_before" not in p
+
+
+def test_cancel_order_discards_the_cart_and_never_creates_an_order(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    r = run_tool(s, "cancel_order", {"reason": "retailer changed their mind"})
+    assert r["ok"] and s.cart.status == "CANCELLED" and s.order is None and s.outcome != "ORDER_PLACED"
+    assert [e for e in s.transcript if e["kind"] == "cart" and e.get("op") == "cancel"][0]["reason"] == \
+        "retailer changed their mind"                              # the cancel is in the call log
+    assert run_tool(s, "add_item", {"product": "Nihar 200 ml", "quantity": "2"})["error"] == "ORDER_CLOSED"
+    assert run_tool(s, "read_back_order", {})["error"] == "ORDER_CLOSED"
+    assert not s.orders.list(s.retailer_id)                       # nothing reaches the OMS
+
+
+def test_cancelling_twice_is_a_harmless_no_op(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    run_tool(s, "cancel_order", {"reason": "first"})
+    history = len(s.cart.history)
+    r = run_tool(s, "cancel_order", {"reason": "again"})
+    assert r["ok"] and r.get("already_cancelled") and len(s.cart.history) == history
+    assert len([e for e in s.transcript if e["kind"] == "cart" and e.get("op") == "cancel"]) == 1
+
+
+def test_cancel_after_confirmation_is_refused(dbcopy, tmp_path):
+    s = guarded(dbcopy, tmp_path)
+    run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    run_tool(s, "read_back_order", {})
+    s.retailer_turn += 1
+    s.last_user_text = "haan theek hai"
+    assert run_tool(s, "confirm_order", {"retailer_words": "haan theek hai"})["ok"]
+    r = run_tool(s, "cancel_order", {"reason": "too late"})
+    assert r["error"] == "ORDER_CLOSED" and s.order is not None and s.outcome == "ORDER_PLACED"
+
+
+def test_every_tool_is_called_by_a_test():
+    """#25 acceptance: each tool has a unit test. Counts only real invocations (run_tool(s, "name", ...) or a
+    scripted model's T("name", ...)), not a name that merely appears as a string. Fails when a tool is added
+    without a test."""
+    import re
+    from pathlib import Path
+    from gtt.agent.tools import TOOLS
+    src = " ".join(p.read_text(encoding="utf-8") for p in Path(__file__).parent.glob("test_*.py"))
+    missing = [n for n in TOOLS
+               if not re.search(rf"""run_tool\(\s*\w+\s*,\s*["']{n}["']|\bT\(\s*["']{n}["']""", src)]
+    assert not missing, missing
