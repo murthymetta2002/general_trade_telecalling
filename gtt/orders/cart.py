@@ -131,8 +131,12 @@ class Cart(BaseModel):
         self.confirmation_evidence = evidence.strip()
         self.history.append(Change(version=self.version, op="confirm", note=evidence.strip()))
 
-    def cancel(self, reason: str = "") -> None:
+    def cancel(self, reason: str = "") -> bool:
+        """Cancel the order being built. Returns False when it was already cancelled (a no-op, no new history)."""
         if self.status == "CONFIRMED":
             raise CartError("ORDER_CLOSED", "Order is already confirmed.")
+        if self.status == "CANCELLED":
+            return False
         self.status = "CANCELLED"
         self.history.append(Change(version=self.version, op="cancel", note=reason))
+        return True

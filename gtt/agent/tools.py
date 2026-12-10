@@ -391,9 +391,11 @@ def confirm_order(s: CallSession, retailer_words: str) -> dict:
 
 def cancel_order(s: CallSession, reason: str = "") -> dict:
     try:
-        s.cart.cancel(reason)
+        changed = s.cart.cancel(reason)
     except CartError as e:
         return e.as_dict()
+    if not changed:   # asked twice: say so, log nothing new (D-37)
+        return ok(already_cancelled=True, message="The order was already cancelled; nothing will be sent.")
     s.log("cart", op="cancel", reason=reason)
     return ok(message="Order cancelled; nothing will be sent.")
 
