@@ -434,6 +434,26 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Waiting out 60 s rate limits during a live call (a retailer won't hold the line in silence).
   - Treating every exception as retryable (an auth or bad-request error would just repeat).
 
+## D-37 · Cancelling an already-cancelled order is a harmless no-op
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** `Cart.cancel()` returns `False` and changes nothing when the cart is already cancelled. `cancel_order` then answers `ok` with `already_cancelled: true` and writes no second log entry. Cancelling a confirmed order is still refused with `ORDER_CLOSED`.
+- **Why:** The PR #67 review found that a repeat cancel silently succeeded and appended a duplicate history entry. In a real call the retailer, or the LLM, can easily say "cancel it" twice. Refusing the second time would make the agent apologise for nothing; recording it twice would muddle the audit trail (NFR-08).
+- **Trade-offs:** The caller can't tell a first cancel from a repeat by `ok` alone; it must read `already_cancelled`.
+- **Rejected:** Raising an error on a repeat cancel (the agent would read a refusal aloud for something the retailer wanted).
+
+## D-38 · The console never shows the previous call while switching to a new one
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - When a dial (or a preset button) opens a call, the page renders the new call at once from the `POST /calls` response, which already carries its full state, and then connects that call's live feed.
+  - Switching calls from the dropdown clears the panel to "connecting…" with the reply box disabled until the first snapshot arrives.
+  - Snapshots that arrive late from the previous call's feed are ignored.
+  - The preset toast says "call opened" only when a call actually opened; a refusal shows the dialler's reason.
+- **Why:** The hosted browser test found that for 2.4–3 s after a preset click, the panel still showed the *previous* call with its reply box enabled. An operator could type a retailer's words into the wrong call. The toast also said "SS2 call opened" whatever the dial returned. With the fix the panel switches in 0.26 s (local browser test).
+- **Trade-offs:** The panel briefly shows the dial response's state, which the first live snapshot then replaces. They are the same data, a moment apart.
+- **Rejected:** Waiting for the WebSocket before switching (that delay was the bug). Keeping the old call on screen with the input disabled (it still invites confusion about which call is live).
+
 ## D-39 · The agent's LLM is DeepSeek V4.1 Flash on OpenCode Zen, strictly
 **Status:** Accepted · 2026-12-10
 
@@ -469,6 +489,7 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Rejected:**
   - Faking a coding tool's identity, or omitting the session header (dishonest, and the header is what OpenCode asks clients to send).
   - The `-free` model variant (it hit its limit immediately).
+
 
 ---
 

@@ -155,13 +155,23 @@ async function dial(contact) {
       contact_id: contact, at, override_reason: $('override').value || null,
       simulate: $('noanswer').checked ? 'no_answer' : 'answer' }) });
     toast(`${r.dial.status} · ${r.dial.code}: ${r.dial.message}`, 6000);
-    if (r.call) selectCall(r.call.call_id);
+    if (r.call) selectCall(r.call.call_id, r.call);   // show the new call at once, from the dial response
     loadPlan(); if (activeTab === 'dials') renderPane();
-  } catch (e) { toast('Dial failed: ' + e.message, 8000); }
+    return r;
+  } catch (e) { toast('Dial failed: ' + e.message, 8000); return null; }
 }
 
 // ---------------------------------------------------------------- live call
-function selectCall(id) { current = id; connect(); }
+// Switch the live panel to another call. Never leave the previous call on screen with a live reply box: show the
+// new call's state if we have it (dial response), otherwise an empty "connecting" panel until its first snapshot.
+function selectCall(id, initial) {
+  current = id;
+  state.call = initial || null;
+  if (initial) renderCall();
+  else { $('callhead').textContent = id ? 'connecting…' : 'none'; $('transcript').innerHTML = '';
+         $('saytext').disabled = $('saybtn').disabled = $('hangbtn').disabled = true; }
+  connect();
+}
 async function sendSay() {
   const text = $('saytext').value.trim();
   if (!text || !current) return;
@@ -255,8 +265,9 @@ async function runPreset(id) {
   $('clock').value = p.dial_at; $('override').value = ''; $('noanswer').checked = false;
   showCard(p);
   const t0 = performance.now();
-  await dial(p.contact_id);
-  toast(`${p.id} call opened in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  const r = await dial(p.contact_id);
+  if (r && r.call) toast(`${p.id} call opened in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  // otherwise dial() has already shown why it was refused
 }
 function showCard(p) {
   const c = $('card');
@@ -277,7 +288,9 @@ function connect() {
   ws.onclose = () => { $('wsstatus').textContent = 'reconnecting…'; setTimeout(connect, 1000); };
   ws.onmessage = ev => {
     const prevEvents = state.events.length, prevOrders = state.orders.length;
-    state = JSON.parse(ev.data);
+    const snap = JSON.parse(ev.data);
+    if (snap.call && snap.call.call_id !== current) return;   // a late snapshot from the previous call's feed
+    state = snap;
     renderCall();
     if (activeTab !== 'dials' || state.events.length !== prevEvents) renderPane();
     if (state.orders.length > prevOrders && prevOrders >= 0 && state.call?.order) toast(`Order ${state.call.order.order_id} confirmed`);
