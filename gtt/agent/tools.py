@@ -229,12 +229,17 @@ def check_stock(s: CallSession, product: str) -> dict:
 
 
 # ---------------------------------------------------------------- recommendations
-def note_shelf_stock(s: CallSession, product: str, units: int | None = None, level: str | None = None) -> dict:
+def note_shelf_stock(s: CallSession, product: str = "", units: int | str | None = None, level: str | None = None,
+                     sku_id: str | None = None) -> dict:
     if err := _need_identity(s):
         return err
-    sku, e = _resolve_sku(s, product, None)
+    sku, e = _resolve_sku(s, product or None, sku_id)
     if e:
         return e
+    if isinstance(units, str):   # the model sometimes passes "5" or "around 5" (Telugu sweep, D-44)
+        digits = re.findall(r"\d+", units)
+        units = int(digits[0]) if digits else None
+    level = (level or "").strip().lower() or None
     rep = ShelfReport(units=units, level=level if level in ("out", "low", "ok", "enough") else None)
     s.shelf[sku] = rep
     s.log("shelf_stock", sku_id=sku, units=units, level=level)
@@ -353,13 +358,36 @@ def _tokens(text: str) -> list[str]:
     return "".join(" " if unicodedata.category(c)[0] in "PS" else c for c in text).split()
 
 
+# Native-script yes/no for the dataset languages. Tamil, Telugu, Kannada and Malayalam glue polite endings onto the
+# word ("ஆமாங்க" = ஆமா + ங்க, "சரிதாங்க", "ಹೌದು ಸರ್"), so for those scripts a word that STARTS with a stem counts.
+# Hindi/Marathi are matched whole-word only: "हो" (Marathi yes) must not match "होगा" (Hindi "will be"). (D-44)
+NATIVE_YES = {"ஆம்", "ஆமா", "சரி", "అవును", "అవున", "సరే", "సరి", "ಹೌದು", "ಸರಿ", "അതെ", "ശരി", "ശരിയാ", "হ্যাঁ", "হাঁ",
+              "ঠিক", "হয়", "ହଁ", "ଠିକ", "ହେଉ", "હા", "હાં", "બરાબર", "ઠીક", "हो", "होय", "हाँ", "हां", "ठीक"}
+NATIVE_NO = {"இல்லை", "வேண்டாம்", "வேணாம்", "లేదు", "వద్దు", "ಇಲ್ಲ", "ಬೇಡ", "ഇല്ല", "വേണ്ട", "না", "নেই",
+             "নহয়", "নালাগে", "ନା", "ନାହିଁ", "ના", "નથી", "नको", "नाही", "नहीं"}
+AGGLUTINATIVE = ("TAMIL", "TELUGU", "KANNADA", "MALAYALAM")
+
+
+def _script(word: str) -> str:
+    return next((unicodedata.name(c, "").split(" ")[0] for c in word if c.isalpha()), "")
+
+
+def _says(tokens: list[str], words: set[str]) -> bool:
+    for tok in tokens:
+        if tok in words:
+            return True
+        if _script(tok) in AGGLUTINATIVE and any(tok.startswith(w) for w in words if _script(w) == _script(tok)):
+            return True
+    return False
+
+
 def _is_explicit_yes(evidence: str, last_user: str) -> bool:
     ev, last = _tokens(evidence), _tokens(last_user)
     if not ev or " ".join(ev) not in " ".join(last):
         return False  # must be quoted from what the retailer actually said
-    if set(last) & NEGATIONS:
+    if set(last) & NEGATIONS or _says(last, NATIVE_NO):
         return False
-    return bool(set(ev) & AFFIRMATIVES)  # the quote must itself say yes
+    return bool(set(ev) & AFFIRMATIVES) or _says(ev, NATIVE_YES)  # the quote must itself say yes
 
 
 def confirm_order(s: CallSession, retailer_words: str) -> dict:
@@ -520,7 +548,8 @@ TOOLS: dict[str, dict[str, Any]] = {
         "Record what the retailer says about their own shelf stock of an item (units left, or level)."),
         parameters=S(product=STR("Product words", True), units=INT("Units left on shelf, if a number was said"),
                      level={"type": "string", "enum": ["out", "low", "ok", "enough"],
-                            "description": "out=finished, low=running low, ok, enough=no need"})),
+                            "description": "out=finished, low=running low, ok, enough=no need"},
+                     sku_id=STR("SKU id if already known"))),
     "get_recommendations": dict(fn=get_recommendations, description=(
         "Items this retailer is due to reorder, with last quantity and a suggested quantity capped by stock."),
         parameters=S()),
