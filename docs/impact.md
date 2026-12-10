@@ -71,7 +71,7 @@ Every number carries one of three labels, and they are kept apart:
 
 **Data**
 - 24 of 31 planned calls today have an eligible, in-stock cross-sell. The median suggestion is worth **₹336**, about 6% of the median typical order (₹5,946).
-- **A risk the data exposes:** at cycle-based quantities, the agent's **top-3** due items are worth a median **0.33×** the retailer's typical order value. All due items at cycle quantities come to **0.76×**. If the retailer only takes the first three suggestions, AOV falls.
+- **A risk the data exposes:** at cycle-based quantities, the agent's **top-3** due items are worth a median **0.33×** the retailer's typical order value. All due items at cycle quantities come to **0.76×**. If the retailer only takes the first three suggestions, AOV falls. **Mitigation (#53, D-51):** when the cart is below 0.7× the retailer's typical order, the agent names two more due items from their usual list once, at the next "anything else?". If the retailer takes them, the median suggested basket rises to **0.60×** typical (`scripts/impact_evidence.py`). The rest of the gap is the cycle rule deliberately not overstocking.
 
   The cycle rule is deliberately conservative: it sells to the next order, not to overstock. Total monthly volume can still hold if call frequency matches the cycle. But per-order value is the visible KPI, so the agent must go past the top three ("anything else from your usual list?").
 

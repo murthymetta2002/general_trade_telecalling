@@ -184,8 +184,20 @@ def main() -> None:
     ap.add_argument("--report", action="store_true",
                     help="write scenario results and metrics into docs/eval_report.md")
     ap.add_argument("--provider", default=None, help="auto (default) | rules | gemini")
+    ap.add_argument("--stability", nargs="+", type=Path, metavar="RUN_DIR",
+                    help="instead of running: summarise several 'all' run dirs (NFR-04: 3 consecutive passes) "
+                         "into the stability section of docs/eval_report.md")
+    if "--stability" in sys.argv:   # no --scenario needed
+        sys.argv += ["--scenario", "all"]
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
+    if a.stability:
+        runs = [json.loads((d / "results.json").read_text(encoding="utf-8")) for d in a.stability]
+        section = stability_table(runs, [_label(d) for d in a.stability])
+        print(section)
+        from gtt.eval.metrics import write_section
+        write_section("stability", section)
+        return
     ids = list(SCENARIOS) if a.scenario == "all" else [a.scenario]
     out = a.out or (config.ROOT / "runs" / time.strftime("%Y%m%d-%H%M%S") if a.scenario == "all" else None)
     log_dir = out / "logs" if out else None
@@ -217,6 +229,26 @@ def main() -> None:
         write_eval_report(results, log_dir, provider, label=_label(out),
                           db_path=a.db)
     sys.exit(0 if passed == len(results) else 1)
+
+
+def stability_table(runs: list[list[dict]], labels: list[str]) -> str:
+    """Per-run scores, whether the last runs were all full passes (NFR-04), and every failure."""
+    scores = [sum(r["passed"] for r in run) for run in runs]
+    n = len(runs[0]) if runs else 0
+    streak = 0
+    for sc in reversed(scores):
+        if sc != n:
+            break
+        streak += 1
+    cards = len(runs) * n
+    out = [f"**Runs: {', '.join(f'{s}/{n}' for s in scores)}** · {sum(scores)}/{cards} card runs passed "
+           f"({sum(scores) / cards:.1%}) · consecutive full passes at the end: {streak} "
+           f"({'meets' if streak >= 3 else 'does not meet'} NFR-04: 3 in a row)", "",
+           "| Run | Score | Failed cards |", "|---|---|---|"]
+    for label, run, sc in zip(labels, runs, scores):
+        failed = "; ".join(f"{r['id']}: {r['failures'][0][:90] if r['failures'] else ''}" for r in run if not r["passed"])
+        out.append(f"| {label} | {sc}/{n} | {failed or '-'} |")
+    return "\n".join(out)
 
 
 def _label(out: Path | None) -> str:

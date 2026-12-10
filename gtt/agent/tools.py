@@ -22,7 +22,7 @@ from gtt.brain.brief import build_brief
 from gtt.brain.cross_sell import cross_sell, suppression_reason
 from gtt.brain.escalation import Signal, evaluate
 from gtt.brain.quantity import ShelfReport, suggest_quantity
-from gtt.brain.recommend import recommend
+from gtt.brain.recommend import recommend, usual_list_nudge
 from gtt.brain.rules import rules
 from gtt.data.repo import NotFound
 from gtt.eval.guards import COMPETITOR_BRANDS
@@ -264,6 +264,9 @@ def get_recommendations(s: CallSession) -> dict:
 def get_cross_sell(s: CallSession) -> dict:
     if err := _need_identity(s):
         return err
+    if s.flags.cross_sell_done and getattr(s, "cross_sell_offer", None):
+        # already decided with the first add_item (D-52): same answer, not a second offer
+        return ok(suggestion=s.cross_sell_offer, note="Already offered with the first item; offer it only once.")
     why = suppression_reason(set(s.cart.lines), s.flags)
     if why:
         return ok(suggestion=None, reason=why)
@@ -272,6 +275,7 @@ def get_cross_sell(s: CallSession) -> dict:
         return ok(suggestion=None, reason="NO_ELIGIBLE_PRODUCT")
     s.flags.cross_sell_done = True
     s.log("cross_sell_offered", sku_id=cs.sku_id, pitch=cs.pitch)
+    s.cross_sell_offer = cs.model_dump()
     return ok(suggestion=cs.model_dump(), instruction="Offer it once, briefly. If declined, accept and move on.")
 
 
@@ -302,7 +306,38 @@ def add_item(s: CallSession, product: str, quantity: str | int | None = None, un
             return {**e.as_dict(), "cart": _cart_view(s)}
         added.append({"sku_id": sku, "product": s.repo.get_product(sku).display_name, "qty": qty})
     s.log("cart", op="add", items=added, version=s.cart.version)
-    return ok(added=added, cart=_cart_view(s))
+    view = _cart_view(s)
+    extra = {}
+    if not s.flags.cross_sell_done:   # decided in code with the first add, so it is offered and logged (D-52)
+        cs = get_cross_sell(s)
+        if cs.get("ok") and cs.get("suggestion"):
+            extra = {"cross_sell": cs["suggestion"],
+                     "cross_sell_instruction": "Offer this cross-sell once, briefly, in this reply. "
+                                               "If declined, accept and move on."}
+    nudge = _usual_nudge(s, view)
+    if nudge:
+        return ok(added=added, cart=view, usual_list_also_due=nudge, **extra,
+                  instruction="The order is still well below this retailer's usual size. When you next ask whether "
+                              "they need anything else (after any cross-sell), name these usual items once with "
+                              "their suggested quantities. If they say no, accept it.")
+    return ok(added=added, cart=view, **extra)
+
+
+def _usual_nudge(s: CallSession, view: dict) -> list[dict]:
+    """Once per call: more due items when the cart is below the usual order size (#53, D-51)."""
+    if s.flags.usual_nudge_done:
+        return []
+    low = {k for k, v in s.shelf.items() if v.level in ("low", "out")}
+    recs = usual_list_nudge(s.repo, s.retailer_id, set(s.cart.lines), view["order_value_inr"], low)
+    out = []
+    for it in recs:
+        q = suggest_quantity(s.repo, s.retailer_id, it.sku_id, s.shelf.get(it.sku_id))
+        if q.suggested_qty > 0:
+            out.append({"sku_id": it.sku_id, "product": it.display_name, "suggested_qty": q.suggested_qty})
+    if out:
+        s.flags.usual_nudge_done = True
+        s.log("usual_list_nudge", items=out, cart_value_inr=view["order_value_inr"])
+    return out
 
 
 def update_item(s: CallSession, quantity: int, product: str | None = None, sku_id: str | None = None) -> dict:

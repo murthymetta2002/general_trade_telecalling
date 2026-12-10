@@ -273,3 +273,12 @@ def test_stock_cap_said_as_a_word_counts_as_told(db_path):  # D-44 (CS13, run 16
                        T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
               db_path)
     assert fs.passed, fs.failures
+
+
+def test_stability_table_counts_the_final_streak():
+    from gtt.eval.run import stability_table
+    ok = [{"id": "CS01", "passed": True, "failures": []}, {"id": "CS02", "passed": True, "failures": []}]
+    bad = [{"id": "CS01", "passed": True, "failures": []}, {"id": "CS02", "passed": False, "failures": ["no callback"]}]
+    t = stability_table([bad, ok, ok, ok], ["r1", "r2", "r3", "r4"])
+    assert "consecutive full passes at the end: 3" in t and "meets NFR-04" in t and "CS02: no callback" in t
+    assert "does not meet" in stability_table([ok, bad, ok], ["a", "b", "c"])

@@ -6,6 +6,8 @@ recommend:
   due_ratio_due: 1.0       # days since last order / days the last order should last -> "due"
   due_ratio_soon: 0.75     # -> "due soon"
   min_due_ratio: 0.5       # below this the item is not recommended
+  usual_nudge_below: 0.7   # cart < this x Typical_Order_Value -> name more due items once (#53, D-51)
+  usual_nudge_items: 2     # how many more due items to name
 
 quantity:
   shelf_low_boost: 1.5     # priority multiplier when the retailer says stock of an item is low

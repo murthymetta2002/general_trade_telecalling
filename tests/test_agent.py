@@ -459,3 +459,27 @@ def test_note_shelf_stock_tolerates_the_shapes_models_send(dbcopy, tmp_path):  #
     assert run_tool(s, "note_shelf_stock", {"sku_id": "P001", "units": "around 5"})["ok"]
     assert s.shelf["P001"].units == 5
     assert run_tool(s, "note_shelf_stock", {"product": "Parachute 500 ml", "level": "LOW"})["ok"]
+
+
+def test_first_add_carries_the_cross_sell_so_it_is_always_logged(db_path, tmp_path):
+    """D-52: CS14 on DeepSeek pitched a product from the brief without calling get_cross_sell (nothing logged)."""
+    import shutil
+    from gtt.agent.session import CallSession
+    from gtt.agent.tools import run_tool
+    shutil.copy(db_path, tmp_path / "own.db")
+    s = CallSession("R064", db_path=tmp_path / "own.db", log_dir=tmp_path, export_dir=tmp_path / "o")
+    run_tool(s, "verify_identity", {"is_retailer": True})
+    r = run_tool(s, "add_item", {"product": "Parachute 500 ml", "quantity": "10"})
+    assert r["ok"] and r["cross_sell"]["sku_id"]
+    again = run_tool(s, "get_cross_sell", {})
+    assert again["suggestion"]["sku_id"] == r["cross_sell"]["sku_id"]
+    second = run_tool(s, "add_item", {"product": "Nihar 200 ml", "quantity": "5"})
+    assert "cross_sell" not in second
+    log = (tmp_path / f"{s.call_id}.jsonl").read_text(encoding="utf-8")
+    assert log.count('"cross_sell_offered"') == 1
+
+
+def test_hindi_number_words_past_twenty():
+    """CS07 on DeepSeek: quantity 'chaubees' (24) was unreadable and the item was dropped."""
+    from gtt.orders.understand import NUMBER_WORDS
+    assert NUMBER_WORDS["chaubees"] == 24 and NUMBER_WORDS["chhattis"] == 36 and NUMBER_WORDS["assi"] == 80

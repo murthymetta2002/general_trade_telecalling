@@ -378,3 +378,46 @@ def test_sweep_cleans_up_its_temp_databases(db_path):
     before = set(Path(tempfile.gettempdir()).glob("gtt-sweep-*"))
     assert run_language("Hindi", "R003", db_path).passed
     assert set(Path(tempfile.gettempdir()).glob("gtt-sweep-*")) == before
+
+
+def test_small_order_names_more_usual_items_once_and_no_goes_to_read_back(db_path, tmp_path):
+    """#53 (D-51): below 0.7x typical, the next 'anything else?' names more due items; 'nahi' -> read-back."""
+    from gtt.agent.orchestrator import Agent
+    from gtt.agent.rules import RuleBasedProvider
+    from gtt.agent.session import CallSession
+    import shutil
+    shutil.copy(db_path, tmp_path / "own.db")
+    s = CallSession("R003", db_path=tmp_path / "own.db", log_dir=None, export_dir=tmp_path)
+    a = Agent(s, RuleBasedProvider())
+    a.start()
+    for line in ("Haan main hi hoon", "Haan", "Parachute 500 ml ke 8"):
+        a.respond(line)
+    nudge = a.respond("nahi")                       # declines the cross-sell
+    assert "usual list" in nudge and "Saffola Oats" in nudge
+    assert "Kul" in a.respond("nahi bas")           # read-back straight away
+    assert s.flags.usual_nudge_done
+
+
+def test_yes_to_the_usual_items_adds_them_and_the_nudge_is_not_repeated(db_path, tmp_path):
+    from gtt.agent.orchestrator import Agent
+    from gtt.agent.rules import RuleBasedProvider
+    from gtt.agent.session import CallSession
+    import shutil
+    shutil.copy(db_path, tmp_path / "own.db")
+    s = CallSession("R003", db_path=tmp_path / "own.db", log_dir=None, export_dir=tmp_path)
+    a = Agent(s, RuleBasedProvider())
+    a.start()
+    for line in ("Haan main hi hoon", "Haan", "Parachute 500 ml ke 8", "nahi"):
+        a.respond(line)
+    after = a.respond("haan")
+    assert len(s.cart.lines) == 3 and "usual list" not in after
+
+
+def test_no_nudge_when_the_order_is_already_usual_size(db_path, tmp_path, monkeypatch):
+    from gtt.brain import recommend as rec
+    from gtt.data.load import connect
+    from gtt.data.repo import Repo
+    repo = Repo(conn=connect(db_path))
+    typical = repo.get_preferences("R003").typical_order_value_inr
+    assert rec.usual_list_nudge(repo, "R003", set(), typical * 0.8) == []
+    assert rec.usual_list_nudge(repo, "R003", set(), 0)
