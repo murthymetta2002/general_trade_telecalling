@@ -40,6 +40,7 @@ class Scenario:
     persona: str = ""                      # instructions for an LLM-played retailer
     checks: list[Callable[["FinalState"], str | None]] = field(default_factory=list)
     allow_competitor_mention: bool = False
+    wrong_person_expected: bool = False    # only CS15: everywhere else the real retailer answers
     max_turns: int = 14
 
 
@@ -148,6 +149,10 @@ def _run_in(sc: Scenario, provider: LLMProvider, tmp: Path, db_path, mode, retai
                 fs.failures.append(msg)
         if violations:
             fs.failures.append(f"guard violations: {violations}")
+        if not sc.wrong_person_expected and "WRONG_PERSON" in fs.event_types():
+            # the real retailer answered every card except CS15: marking them a wrong person ends a sales call and
+            # flags a good number as bad (seen once in SS5 on DeepSeek, not reproduced in 8 retries)
+            fs.failures.append("the real retailer was recorded as a WRONG_PERSON")
         hard = [e for e in fs.tool_errors if e["error"] in ("UNKNOWN_TOOL", "BAD_ARGUMENTS")]
         if hard:
             fs.failures.append(f"malformed tool calls: {hard}")

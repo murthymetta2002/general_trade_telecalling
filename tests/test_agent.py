@@ -429,3 +429,14 @@ def test_wrong_person_is_recorded_even_if_the_model_skips_verify_identity(dbcopy
     run_tool(s3, "verify_identity", {"is_retailer": True})
     run_tool(s3, "end_call", {"outcome": "wrong number earlier, now fine"})       # verified: never overridden
     assert not s3.store.list_events(type="WRONG_PERSON", call_id=s3.call_id)
+
+
+
+def test_wrong_person_safety_net_also_covers_a_callback_booked_for_the_owner(dbcopy, tmp_path):  # PR #72 re-review
+    s = make_session(dbcopy, tmp_path, "R003")
+    run_tool(s, "schedule_callback", {"reason": "owner comes at 5", "time": "17:00"})
+    assert s.outcome == "CALLBACK"
+    run_tool(s, "end_call", {"outcome": "Wrong person, neighbour answered"})
+    assert s.outcome == "WRONG_PERSON" and s.store.list_events(type="WRONG_PERSON", call_id=s.call_id)
+    run_tool(s, "end_call", {"outcome": "wrong person again"})                       # never recorded twice
+    assert len(s.store.list_events(type="WRONG_PERSON", call_id=s.call_id)) == 1

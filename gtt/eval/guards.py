@@ -19,10 +19,23 @@ PROMISE_PATTERNS = [
 ]
 COMPETITOR_BRANDS = ["colgate", "dabur", "patanjali", "fortune", "dhara", "emami", "bajaj", "hul", "hindustan unilever",
                      "clinic plus", "vatika", "keo karpin", "loreal", "garnier", "axe", "fogg", "kellogg", "quaker"]
-# ₹ / Rs / INR come before the amount; rupaye / rupees / rs after it. "₹" is never a suffix: in
-# "ORD-20261120-0001, ₹2720" the 0001 is part of an order id, not a price (D-43).
-RUPEE = re.compile(r"(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d+)?)|(?<![\w-])(\d[\d,]*(?:\.\d+)?)\s*(?:rupaye|rupees|rupay|rs\b)",
-                   re.I)
+# Money in the agent's words (D-43, revised after the PR #72 re-review). Order ids are removed first, so the
+# "0001" in "ORD-20261120-0001, ₹2720" can never read as rupees. Then:
+#   prefix:  ₹2720, Rs. 176, INR 50   (not the "rs" inside "orders 3" / "others 12": a letter may not precede it)
+#   suffix:  176 rupaye, 450 ₹, 10-12 rupaye (both ends of a range are checked)
+ORDER_ID = re.compile(r"\bORD-\d{8}-\d{3,}\b", re.I)
+AMOUNT = r"\d[\d,]*(?:\.\d+)?"
+RUPEE_PREFIX = re.compile(rf"(?<![A-Za-z])(?:₹|rs\.?|inr)\s*({AMOUNT})", re.I)
+RUPEE_SUFFIX = re.compile(rf"(?<![\w.])({AMOUNT})(?:\s*-\s*({AMOUNT}))?\s*(?:rupaye|rupees|rupay|rs\b|₹)", re.I)
+
+
+def rupee_amounts(text: str) -> list[tuple[str, str]]:
+    """(matched text, amount) for every rupee amount in `text`, order ids excluded."""
+    text = ORDER_ID.sub(" ", text)
+    out = [(m.group(0).strip(), m.group(1)) for m in RUPEE_PREFIX.finditer(text)]
+    for m in RUPEE_SUFFIX.finditer(text):
+        out += [(m.group(0).strip(), g) for g in (m.group(1), m.group(2)) if g]
+    return out
 
 
 def allowed_amounts(repo: Repo) -> set[float]:
@@ -45,12 +58,11 @@ def check_agent_text(text: str, repo: Repo, extra_amounts: set[float] = frozense
             if re.search(rf"\b{re.escape(b)}\b", low):
                 v.append({"type": "UNKNOWN_PRODUCT", "text": b})
     ok = allowed_amounts(repo) | set(extra_amounts)
-    for m in RUPEE.finditer(text):
-        raw = (m.group(1) or m.group(2)).replace(",", "")
+    for matched, raw in rupee_amounts(text):
         try:
-            amt = float(raw)
+            amt = float(raw.replace(",", ""))
         except ValueError:
             continue
         if amt not in ok:
-            v.append({"type": "UNKNOWN_PRICE", "text": m.group(0).strip()})
+            v.append({"type": "UNKNOWN_PRICE", "text": matched})
     return v

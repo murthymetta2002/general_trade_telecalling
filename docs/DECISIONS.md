@@ -531,6 +531,12 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Rejected:**
   - Forcing the LLM through `add_item` so the tool raises every clarification (an extra round-trip, and it penalises an agent that sees the ambiguity itself).
   - Matching the persona retailer's words with fuzzy text (brittle).
+- **Addendum (PR #72 re-review):**
+  - **Open-choice signals:** route 2 now needs signals that *open the choice* (`CLARIFY_SIGNALS`): "kitne", "kaunsa", "200 ml ya 500 ml", "box mein kitne", "stock mein nahi". Bare sizes or units are no longer enough, so a confirm-by-guess ("500 ml ke 10 bhej doon?") fails.
+  - **Window:** it starts at the retailer's request: the `after` words, or in persona mode the first turn naming the product. A stock question asked earlier no longer counts.
+  - **Readability:** failure messages name the ambiguity (quantity, unit, pack size, stock).
+  - **Prompt `2026-12-10.10`:** a stated precedence; a not-interested or stocked-up reason (c) wins over "not today" (b).
+  - **New general check:** every card except CS15 fails if the real retailer is recorded as a WRONG_PERSON. This was seen once in SS5 on DeepSeek, which still passed; it didn't recur in 8 retries.
 
 ## D-43 · A wrong-person call is always recorded, in code; the price guard never reads an order id as rupees
 **Status:** Accepted · 2026-12-10
@@ -551,6 +557,9 @@ Every significant decision in this project goes here: what we chose, why, what i
   - **OB6:** a competitor's "1+1 free" was escalated but not logged as market insight.
 
   New rules: a clear product and quantity go straight to `add_item` (the tool reports limits); any competitor offer or stocked-up remark is logged with `log_market_insight` first, in that turn. CS13, OB6, CS19, CS09 and CS12 pass live.
+- **Addendum (PR #72 re-review):**
+  - **Safety net:** it no longer needs an empty outcome, because a neighbour asked "when is the owner in?" gets a CALLBACK first. It fires on an unverified call whose outcome text says wrong person, unless a WRONG_PERSON event already exists, and replaces CALLBACK as the outcome.
+  - **Price guard:** order ids are removed before matching, so "450 ₹" and both ends of "10-12 rupaye" are checked again, and "rs" inside a word ("orders 3") no longer reads as rupees.
 
 ---
 
