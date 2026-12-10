@@ -131,6 +131,16 @@ class Cart(BaseModel):
         self.confirmation_evidence = evidence.strip()
         self.history.append(Change(version=self.version, op="confirm", note=evidence.strip()))
 
+    def snapshot(self) -> tuple[str, int, dict[str, int]]:
+        """(status, version, a copy of the lines) from one moment, for a reader on another thread (D-35).
+        Every edit bumps `version`, so a read that saw the same version before and after is consistent."""
+        for _ in range(10):
+            version, status = self.version, self.status
+            lines = dict(self.lines)
+            if self.version == version and self.status == status:
+                return status, version, lines
+        return self.status, self.version, dict(self.lines)
+
     def cancel(self, reason: str = "") -> bool:
         """Cancel the order being built. Returns False when it was already cancelled (a no-op, no new history)."""
         if self.status == "CONFIRMED":
