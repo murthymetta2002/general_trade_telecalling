@@ -62,7 +62,8 @@ NO_BY_LANG = {
 DONE = ["bas", "bas itna", "bas itna hi", "itna hi", "aur kuch nahi", "aur kuch nahin", "kuch aur nahi",
         "that's all", "thats all", "that is all", "nothing else", "nothing more", "no more", "बस", "और कुछ नहीं",
         "podhum", "pothum", "போதும்", "chalu", "చాలు", "saaku", "ಸಾಕು", "mathi", "മതി", "itkach", "etlu j",
-        "બસ", "eituku", "ar kichu na", "ব্যস", "etiki", "ଏତିକି"]
+        "બસ", "eituku", "ar kichu na", "aar kichhu na", "ar kichhu na", "aar kichu na", "avvalavu", "avvalavuthaan",
+        "avlothan", "avlo thaan", "ব্যস", "etiki", "ଏତିକି"]
 BUSY = ["busy", "vyast", "time nahi", "samay nahi", "abhi nahi baad", "baad mein", "baad me", "later",
         "customer hai", "grahak", "bheed", "व्यस्त", "बाद में", "aprom", "apparam", "piragu", "taruvata", "tarvata",
         "amele", "nantara", "pinne", "nantar", "pachhi", "pore", "pare", "pasot"]

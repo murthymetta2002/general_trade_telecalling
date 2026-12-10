@@ -223,3 +223,36 @@ def test_multi_sentence_tts_is_parallel_and_joined_into_one_wav():
     wav = fake.client().tts("Parachute ke 8 pack add kar diye hain. Saffola Gold ke 4 pack bhi bhej doon? "
                             "Kuch aur chahiye aapko aaj?", "Hindi")
     assert len(fake.requests) == 3 and voice.wav_seconds(wav) == pytest.approx(3.0)
+
+
+def test_rule_agent_gets_romanised_stt_and_the_llm_gets_native_script(db_path, tmp_path):
+    from gtt.agent.rules import RuleBasedProvider
+    s = CallSession("R010", db_path=db_path, log_dir=tmp_path, export_dir=tmp_path / "orders")
+    a = Agent(s, RuleBasedProvider())
+    a.start()
+    fake = FakeSarvam(heard=["Aam naanthaan pesuren"])
+    voice.voice_turn(a, wav_bytes(), "t.wav", "audio/wav", fake.client())
+    assert b'name="mode"\r\n\r\ntranslit' in fake.requests[0].content
+    fake2 = FakeSarvam()
+    fake2.client().stt(b"x", "Tamil")
+    assert b'name="mode"\r\n\r\ntranscribe' in fake2.requests[0].content
+
+
+@pytest.mark.parametrize("heard,size", [
+    ("Parasoot ainnooru ml pathu pack anuppunga", "500 ml"),          # Tamil, translit STT
+    ("Parachute paanchsho M doshota pack pathan", "500 ml"),          # Bengali: "500 M" from STT
+    ("Send ten packs of parachute five hundred millilitre", "500 ml"),
+    ("Nihar do sau ml wala 5", "200 ml"),
+    ("Saffola dhai sau grams", "250 g"),
+])
+def test_spoken_pack_sizes_and_stt_spellings_are_understood(heard, size):
+    from gtt.orders.understand import _find_sizes, _norm
+    t = _norm(heard)
+    assert _find_sizes(t)[0] == size
+    if "par" in heard.lower():
+        assert "parachute" in t
+
+
+def test_sau_alone_stays_a_quantity():
+    from gtt.orders.understand import _find_sizes, _norm
+    assert _find_sizes(_norm("sau pack bhejo"))[0] is None

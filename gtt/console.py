@@ -42,12 +42,12 @@ from gtt.agent.session import CallSession
 from gtt.agent.tools import cart_view, end_call
 from gtt.brain.brief import build_brief
 from gtt.data.load import connect
+from gtt.data.repo import Repo
 from gtt.dialler import Dialler, DialResult
 from gtt.orders.record import EXPORT_DIR, OrderStore
-from gtt.transcripts import LOG_DIR
 from gtt.presets import PresetStatus, check_presets
-from gtt.data.repo import Repo
 from gtt.store import Store
+from gtt.transcripts import LOG_DIR
 
 PAGE = Path(__file__).parent / "static" / "console.html"
 PUSH_INTERVAL_S = 0.25

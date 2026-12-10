@@ -16,6 +16,16 @@ Spike run on 2026-12-10 with `python -m gtt.voice --spike`. Each language's test
 | Odia | od-IN | od-IN | 1553 | 3.0 | 511 | ନମସ୍କାର, ଏଥର ପାରାସୁଟ ଦଶଟି ପ୍ୟାକ ଦରକାର। | yes | yes |
 | Assamese | as-IN | **bn-IN** (fallback) | 2439 | 3.3 | 567 | নমস্কাৰ, এইবাৰ পেৰাছোটৰ 10-টা পেক লাগে। | yes | yes |
 
+## Voice orders, end to end (#33)
+On 2026-12-10, real Sarvam audio in both directions with the rule-based agent: each retailer line was synthesised, transcribed, answered and spoken back.
+| Retailer | Language | Result |
+|---|---|---|
+| R003 Friends Provisions | Hindi, then "Can we talk in English please?" | The switch was confirmed, and every later reply was spoken with the English voice. 10 × Parachute 500 ml, read-back, "Yes, confirm it" → **ORD-20261120-0001** |
+| R010 Patel Provisions | Tamil | "பாராசூட் ஐநூறு எம்எல் பத்து பேக் அனுப்புங்க" → 10 × Parachute 500 ml; the cross-sell was declined; read-back, then "ஆம், உறுதி செய்யுங்க" → **ORD-20261120-0002** |
+| R017 Ganesh Mart | Bengali | "প্যারাশুট পাঁচশো এমএল দশটা প্যাক পাঠান" → 10 × Parachute 500 ml; read-back, then confirmed → **ORD-20261120-0003** |
+
+The first attempt failed in Tamil and Bengali: STT returned native script, which the rule engine doesn't read. Fixed by D-50 (translit STT for rule mode, spoken pack sizes).
+
 ## Gaps and fallbacks
 - **Assamese TTS:** `as-IN` is behind a beta-access gate on both `bulbul:v3` and `bulbul:v4-flash` ("Please request beta access to as-IN"). **Fallback (tested above):** Bengali TTS reads the Assamese text. Both use the Eastern Nagari script, and the round trip came back as Assamese (ৰ kept) with the number intact. Assamese STT works natively with `as-IN` (D-46).
 - **Next step if the fallback isn't good enough for a real Assamese retailer:** request Sarvam beta access for `as-IN`, then remove the one-line `TTS_FALLBACK` entry in `gtt/voice.py`. The policy in #52, offering Hindi and logging the preference for a human follow-up, isn't needed while the fallback works.

@@ -616,6 +616,22 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Trade-offs:** In Sarvam mode, a misheard number that fits the history (12 heard as 13) passes unconfirmed. The final read-back (S4.6) is the last line of defence for it.
 - **Rejected:** Estimating confidence from a second STT pass (doubles cost and latency).
 
+## D-49 · Parallel per-sentence TTS and one pooled connection; the 1.5 s latency target is not met yet
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** `Sarvam.tts` splits a reply into sentences, merging any under 25 characters. It synthesises them in parallel, up to 4 requests at once, and joins the WAVs. All Sarvam requests share one pooled `httpx.Client`.
+- **Why:** Measured with `python -m gtt.voice --bench` (10 calls, 30 turns): turn p50 fell from 3346 to 2104 ms and p95 from 6469 to 4888 ms. TTS time grows with text length (one three-sentence reply: about 9.5 s whole vs 3.8 s split). Reusing the connection halved STT time (730 → 318 ms p50). Details are in docs/latency.md.
+- **Trade-offs:** More requests per reply, though the characters billed are the same. The prosody can break slightly between sentences. The #34 target (p50 < 1.5 s) is still missed because Sarvam's REST TTS takes about 1.6 s even for one short sentence. Streaming TTS over WebSocket is the documented next step.
+- **Rejected:** `bulbul:v4-flash` (about 2× slower in the same test). A lower sample rate (no faster). Caching replies (agent replies are rarely identical, apart from the fixed repeat and apology lines).
+
+## D-50 · Rule mode hears romanised STT (Sarvam "translit"); spoken pack sizes are normalised
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** In voice mode, STT runs with `mode="translit"` when the agent is rule-based, and `mode="transcribe"` (native script) when it is the LLM. The shared normaliser in `gtt/orders/understand.py` turns spoken pack sizes into digits when a unit follows: "five hundred millilitre", "paanch sau", Bengali "paanchsho", Tamil "ainnooru", and "500 M". It also maps STT spellings of Parachute (parasoot, parasuit, parashut …) to the brand, and knows a few more number and "that's all" words (dosh, pathu, avvalavuthaan, aar kichhu na).
+- **Why:** The first real voice runs failed in Tamil and Bengali. STT returned native script ("பாராசூட் 10 பேக்"), which the rule engine's romanised lexicons don't read. With translit and the spoken sizes, real voice orders complete in Tamil (ORD-…-0002) and Bengali (ORD-…-0003), plus a Hindi → English switch by voice (docs/language_coverage.md). The LLM reads native script well (D-44), so it keeps it, along with the retailer's own words as confirmation evidence.
+- **Trade-offs:** The brand regex is specific to Parachute, the brand most often misheard in these runs. Other brands rely on their alias lists. Sizes said as words are only converted before a unit, so "sau pack" (100 packs) stays a quantity.
+- **Rejected:** Transliterating native script ourselves (a big table per script, while Sarvam already does it). Native-script lexicons for every rule (10× the vocabulary).
+
 ---
 
 ## How to add a decision

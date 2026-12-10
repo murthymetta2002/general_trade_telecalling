@@ -28,7 +28,7 @@ NUMBER_WORDS = {
     "forty": 40, "fifty": 50, "sixty": 60, "hundred": 100, "a hundred": 100,
     # Hindi / Hinglish (romanised)
     "ek": 1, "do": 2, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "chhe": 6, "chhah": 6,
-    "che": 6, "chah": 6, "saat": 7, "aath": 8, "nau": 9, "das": 10, "gyarah": 11, "barah": 12, "baarah": 12,
+    "che": 6, "chah": 6, "saat": 7, "aath": 8, "nau": 9, "das": 10, "dosh": 10, "doshta": 10, "doshota": 10, "pathu": 10, "patthu": 10, "gyarah": 11, "barah": 12, "baarah": 12,
     "terah": 13, "chaudah": 14, "pandrah": 15, "pandhrah": 15, "solah": 16, "satrah": 17, "atharah": 18,
     "unnis": 19, "unees": 19, "bees": 20, "pachchis": 25, "pachees": 25, "tees": 30, "chalis": 40,
     "chaalis": 40, "pachas": 50, "pachaas": 50, "sau": 100,
@@ -48,7 +48,7 @@ DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789"
 
 # ---------------------------------------------------------------- products
 BRAND_ALIASES = {
-    "Parachute": ["parachute", "parashoot", "पैराशूट"],
+    "Parachute": ["parachute", "parashoot", "parasuit", "parasut", "parashut", "parachoot", "पैराशूट"],
     "Saffola": ["saffola", "safola", "सफोला"],
     "Livon": ["livon", "लिवॉन"],
     "Set Wet": ["set wet", "setwet", "सेट वेट"],
@@ -116,8 +116,34 @@ class Line(BaseModel):
 
 
 # ---------------------------------------------------------------- helpers
+# Pack sizes as people say them and as STT writes them in translit mode (voice, D-50): "five hundred ml",
+# "paanch sau ml", Bengali "paanchsho ml", Tamil "ainooru ml" -> "500 ml". Only before a unit, so "sau" alone stays
+# a quantity (100).
+SPOKEN_UNITS = [(r"\b(?:millilitres?|milliliters?|mili ?litre|ml\.)", "ml"), (r"\bgrams?\b", "g"), (r"एमएल", "ml")]
+SPOKEN_SIZES = [
+    (r"(?:five hundred|paanch ?sau|panch ?sau|paanch ?sho|panch ?sho|paanchsho|ainn?ooru|ainn?uru)", "500"),
+    (r"(?:two hundred fifty|dhai ?sau|adhai ?sau|arhai ?sau)", "250"),
+    (r"(?:two hundred|do ?sau|du ?sho|dui ?sho|irun?ooru)", "200"),
+    (r"(?:one hundred fifty|dedh ?sau|der ?sho)", "150"),
+    (r"(?:one hundred|a hundred|ek ?sau|eksho|ek sho|nooru)", "100"),
+]
+
+
+def _spoken_sizes(t: str) -> str:
+    for pat, unit in SPOKEN_UNITS:
+        t = re.sub(pat, unit, t)
+    for pat, digits in SPOKEN_SIZES:
+        t = re.sub(rf"\b{pat}\s*(?=(?:ml|m|g|gm)\b)", digits + " ", t)
+    t = re.sub(r"\b(50|100|150|200|500)\s*m\b", r"\1 ml", t)      # STT writes "500 M" for "500 ml"
+    return PARACHUTE_SPELLINGS.sub("parachute", t)
+
+
+# Translit STT spells the brand many ways: parasuit, parasoot, parashut, parachoot ... (voice, D-50)
+PARACHUTE_SPELLINGS = re.compile(r"\bpar[ae](?:ch|sh|s|c)(?:oo|ou|ui|u)te?s?\b")
+
+
 def _norm(text: str) -> str:
-    t = text.translate(DEVANAGARI_DIGITS).lower()
+    t = _spoken_sizes(text.translate(DEVANAGARI_DIGITS).lower())
     t = re.sub(r"(\d)\s*(ml|g|gm|kg|l|ltr)\b", r"\1 \2", t)
     return re.sub(r"[,.!?;:]", " ", t)
 

@@ -263,3 +263,33 @@ def test_layout_has_no_horizontal_scroll(page, width, height):
     for panel in ("#queue", "#transcript", "#cart", "#presets"):
         box = page.locator(panel).bounding_box()
         assert box and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (panel, box)
+
+
+# ---------------------------------------------------------------- voice without a key (#32, #38, D-45)
+FAKE_SPEECH = """
+  window.__spoken = []; window.__cancelled = 0;
+  class FakeSR { constructor() { window.__sr = this; } start() { this.started = true; } abort() {} };
+  window.webkitSpeechRecognition = FakeSR; window.SpeechRecognition = FakeSR;
+  window.__hear = (text, conf) => window.__sr.onresult({ results: [[{ transcript: text, confidence: conf }]] });
+  const synth = { speaking: false, speak(u) { window.__spoken.push([u.text, u.lang]); this.speaking = true; },
+                  cancel() { if (this.speaking) window.__cancelled++; this.speaking = false; } };
+  Object.defineProperty(window, 'speechSynthesis', { value: synth });
+  window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+"""
+
+
+def test_voice_without_a_key_uses_browser_speech_with_barge_in(page):
+    page.add_init_script(FAKE_SPEECH)
+    page.reload()
+    expect(page.locator("#queue tbody tr").first).to_be_visible(timeout=15000)
+    page.check("#voiceon")
+    dial(page, "TEST-0003")                                   # dialling opens a voice call (#38)
+    expect(page.locator("#vstate")).to_contain_text("browser speech", timeout=5000)
+    page.wait_for_function("window.__spoken.length === 1")   # the opening line is spoken, in hi-IN
+    assert page.evaluate("window.__spoken[0][1]") == "hi-IN"
+    page.evaluate("window.__sr.onspeechstart()")             # retailer talks over the agent: barge-in
+    assert page.evaluate("window.__cancelled") == 1
+    page.evaluate("window.__hear('Haan main hi hoon', 0.92)")
+    page.wait_for_function("window.__spoken.length === 2", timeout=10000)
+    expect(page.locator("#callhead")).to_contain_text("identity verified")
+    expect(page.locator("#vlat")).to_contain_text("Haan main hi hoon")

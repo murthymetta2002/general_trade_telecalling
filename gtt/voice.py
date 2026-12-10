@@ -21,7 +21,6 @@ import struct
 import time
 import unicodedata
 import wave
-
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -105,10 +104,14 @@ class Sarvam:
                 time.sleep(0.4)
         raise SpeechError(last)
 
-    def stt(self, audio: bytes, language: str, filename: str = "turn.wav", mime: str = "audio/wav") -> str:
+    def stt(self, audio: bytes, language: str, filename: str = "turn.wav", mime: str = "audio/wav",
+            mode: str = "transcribe") -> str:
+        """`mode="translit"` returns romanised text ("Parachute das pack bhej dijiye"), which is what the rule-based
+        agent's NLU reads; the LLM gets the native script (`transcribe`). D-50."""
         _fault("stt")
         body = self._post("/speech-to-text", files={"file": (filename, audio, mime)},
-                          data={"model": STT_MODEL, "language_code": LANG_CODES.get(language, "unknown")})
+                          data={"model": STT_MODEL, "language_code": LANG_CODES.get(language, "unknown"),
+                                "mode": mode})
         return (body.get("transcript") or "").strip()
 
     def tts(self, text: str, language: str, parallel: bool = True) -> bytes:
@@ -286,7 +289,8 @@ def voice_turn(agent, audio: bytes, filename: str, mime: str, sv: Sarvam | None 
     lat: dict[str, int] = {}
     t0 = time.perf_counter()
     try:
-        heard = sv.stt(audio, s.language, filename, mime)
+        mode = "translit" if getattr(agent.llm, "name", "") == "rules" else "transcribe"
+        heard = sv.stt(audio, s.language, filename, mime, mode=mode)
         s.stt_failures = 0
     except SpeechError as e:
         heard = None
