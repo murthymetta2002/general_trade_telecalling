@@ -74,11 +74,23 @@ class FinalState:
         return " ".join(t for r, t in self.turns if r == "agent")
 
 
+class _RetailerSession:
+    """The minimum a provider needs to bind to the simulated retailer's own conversation."""
+
+    def __init__(self, call_id: str):
+        self.call_id = call_id
+
+
 class PersonaRetailer:
     """LLM-played retailer (needs a live provider)."""
 
-    def __init__(self, provider: LLMProvider, scenario: Scenario, retailer_name: str, language: str):
-        self.llm, self.msgs = provider, []
+    def __init__(self, provider: LLMProvider, scenario: Scenario, retailer_name: str, language: str,
+                 call_id: str = "persona"):
+        # Its own conversation, so its own session: OpenCode Go needs one stable x-opencode-session per conversation
+        # (D-40), and the retailer's chat must never share the agent's session or provider state.
+        bind = getattr(provider, "for_session", None)
+        self.llm = bind(_RetailerSession(f"{call_id}-retailer")) if bind else provider
+        self.msgs = []
         self.system = (f"You are role-playing the owner of '{retailer_name}', a small Indian shop, answering a phone "
                        f"call from a Marico sales agent. Speak naturally and briefly ({language} or Hinglish), one "
                        f"or two sentences. Scenario: {scenario.persona} Reply only with what you say aloud. "
@@ -105,7 +117,7 @@ def _run_in(sc: Scenario, provider: LLMProvider, tmp: Path, db_path, mode, retai
     try:
         agent = Agent(s, provider)
         agent_line = agent.start()
-        persona = PersonaRetailer(retailer_provider or provider, sc, s.retailer.retailer_name, s.language) \
+        persona = PersonaRetailer(retailer_provider or provider, sc, s.retailer.retailer_name, s.language, s.call_id) \
             if mode == "persona" else None
         turns = iter(sc.turns)
         for _ in range(sc.max_turns):

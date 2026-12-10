@@ -124,3 +124,21 @@ def test_each_call_sends_its_own_stable_session_id_and_identifies_the_app(db_pat
     ids = [sid for sid, _ in seen]
     assert ids[:2] == [sessions[0]] * 2 and ids[2:] == [sessions[1]] * 2   # stable within a call, new per call
     assert all(ua.startswith("gt-telecalling-agent/") for _, ua in seen)
+
+
+def test_persona_retailer_gets_its_own_session_never_the_agents(db_path, tmp_path):  # #30 with the Go endpoint (D-40)
+    from gtt.eval.run import run_scenario
+    from gtt.eval.scenarios import SCENARIOS
+    seen = []
+
+    def api(request: httpx.Request) -> httpx.Response:
+        sid = request.headers.get("x-opencode-session")
+        seen.append(sid)
+        body = json.loads(request.content)
+        if "role-playing the owner" in body["messages"][0]["content"]:
+            return httpx.Response(200, json=_reply("<END>"))              # the simulated retailer hangs up
+        return httpx.Response(200, json=_reply("Namaste! Friends Provisions?"))
+    p = OpenCodeProvider(api_key="test", base_url="https://opencode.test/v1", transport=httpx.MockTransport(api))
+    fs = run_scenario(SCENARIOS["CS01"], p, db_path, mode="persona")
+    agent_sid, retailer_sid = seen[0], seen[1]
+    assert agent_sid == fs.call_id and retailer_sid == f"{fs.call_id}-retailer"
