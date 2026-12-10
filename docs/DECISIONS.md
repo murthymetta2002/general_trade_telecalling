@@ -512,6 +512,55 @@ Every significant decision in this project goes here: what we chose, why, what i
   - Rewriting the CS13 scripted lines to fit one agent route (the check should judge outcomes, not wording, D-15).
   - Dropping the line-value guard (it still catches invented prices).
 
+## D-42 · "Ask, never guess" checks accept an agent that asks about the ambiguity itself; three kinds of "no"
+**Status:** Accepted · 2026-12-10 (revised after the PR #72 review)
+
+- **Decision:**
+  - **The check, `asked_before_adding(code, after, sku)`** (CS07, CS11, CS12, SS2, SS5), passes on either of two routes:
+    1. The tool refuses with its clarification code and the agent relays the question.
+    2. The agent asks on its own. This needs a reply that is a question **about the ambiguity**: it must contain a question marker (`?`, "kitne", "kaunsa", "कितने", "भेज दूँ"…) *and* a topic word for that code (quantity, unit, pack size or stock; `TOPIC_WORDS`), with the product added nothing before it. "Aur kuch chahiye?" doesn't count.
+  - **Where route 2 looks:** in scripted mode, the turn after the retailer's ambiguous words (`after`). With an LLM-played retailer those words won't match, so it falls back to the span from identity until the SKU first enters the cart. A test checks that every `after` phrase is still in its card's script.
+  - **Prompt history:** `2026-12-10.5` (commit `ed60250`) made the "two minutes?" question stand alone. `.6` added pack counts ("5 litre wala 10" = ten 5-litre packs), stating the stock cap before adding, and never claiming at the greeting that the retailer can't be heard. `.7` scoped that greeting rule (LOW_ASR_CONFIDENCE still governs unclear words later) and separated three kinds of "no":
+    1. **Refusing a product** removes exactly the lines the words refer to, and asks if the pack size is unclear.
+    2. **Declining today's order** gets one offer of a call another day; a second no closes.
+    3. **Clearly not interested** is respected at once, with no callback push.
+- **Why:** Full DeepSeek runs scored 28/31 twice, with different failures, then 31/31 twice (runs 3 and 4), then 29/31 (run 5). CS11 and CS12 failed a check narrower than its criterion: the agent had rightly asked first. OB3, CS13 and SS6 were real agent bugs (a refused product kept in the cart, pack count misread, no callback offered). The review then showed the first version of route 2 was too loose: any "?" passed, so an agent ignoring an out-of-stock request with "Aur kuch chahiye?" would have passed. It also only worked for scripted retailers, and the decline and remove rules overlapped. After `.7`, CS07, CS11, CS12, SS2, SS5, CS09, OB2, SS6 and OB3 all pass live.
+- **Trade-offs:**
+  - **Word lists:** `TOPIC_WORDS` and `QUESTION_MARKERS` can miss an unusual phrasing, which would fail a correct agent. That's the safe direction for a check that guards against guessing.
+  - **Parser vs. model:** the quantity parser was already right about "5 litre wala 10" (P007 × 10, now pinned by a test); the CS13 misread was the model's own reply, which the prompt addresses.
+- **Rejected:**
+  - Forcing the LLM through `add_item` so the tool raises every clarification (an extra round-trip, and it penalises an agent that sees the ambiguity itself).
+  - Matching the persona retailer's words with fuzzy text (brittle).
+- **Addendum (PR #72 re-review):**
+  - **Open-choice signals:** route 2 now needs signals that *open the choice* (`CLARIFY_SIGNALS`): "kitne", "kaunsa", "200 ml ya 500 ml", "box mein kitne", "stock mein nahi". Bare sizes or units are no longer enough, so a confirm-by-guess ("500 ml ke 10 bhej doon?") fails.
+  - **Window:** it starts at the retailer's request: the `after` words, or in persona mode the first turn naming the product. A stock question asked earlier no longer counts.
+  - **Readability:** failure messages name the ambiguity (quantity, unit, pack size, stock).
+  - **Prompt `2026-12-10.10`:** a stated precedence; a not-interested or stocked-up reason (c) wins over "not today" (b).
+  - **New general check:** every card except CS15 fails if the real retailer is recorded as a WRONG_PERSON. This was seen once in SS5 on DeepSeek, which still passed; it didn't recur in 8 retries.
+
+## D-43 · A wrong-person call is always recorded, in code; the price guard never reads an order id as rupees
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - **Safety net in `end_call`:** if the call is ending unverified, with no outcome yet, and the model's outcome text says wrong person, wrong number, not the owner, padosi or neighbour, the tool records a WRONG_PERSON event itself and sets the outcome. It never overrides a verified identity or another outcome.
+  - **Prompt `2026-12-10.8`:** the first reply is only the identity question, and a non-retailer must get `verify_identity(is_retailer=false)` before goodbye.
+  - **Hallucination guard:** "₹" is only a prefix. A number counts as rupees after "rupaye / rupees / rs", and a number that is part of an id (`ORD-…-0001`) never does.
+- **Why:** Three more full DeepSeek runs on prompt `.7` scored 31/31, 30/31, 30/31.
+  - **CS15 (run 7):** a neighbour answered. The agent apologised and closed correctly but never called `verify_identity(false)`, so no WRONG_PERSON event was recorded. That record is what tells ops that a number doesn't reach the retailer (FR-24). It had also asked a stock question before identity.
+  - **CS17 (run 8):** the guard read "0001, ₹" in "ORD-20261120-0001, ₹2720" as a rupee amount. It was a false alarm; the agent's figures were right.
+
+  The prompt can make a skip rarer but not impossible, so the record that matters for operations is guaranteed in code (D-02).
+- **Trade-offs:** The safety net matches outcome *text* the model writes, so a model that closes a wrong-person call with an unrelated label would still slip through. It catches the observed failure and its common phrasings without ever firing on a verified call.
+- **Rejected:** Recording WRONG_PERSON for every unverified call that ends (a busy owner who hung up before confirming would be mislabelled).
+- **Addendum (prompt `2026-12-10.9`):** Runs 9–11 scored 31/31, 29/31 and 31/31. Across runs 6–11, 4 of 186 card runs failed, each a different card (model variance).
+  - **CS13:** the agent stopped to confirm an already-clear "10", so the tool never reported the stock cap.
+  - **OB6:** a competitor's "1+1 free" was escalated but not logged as market insight.
+
+  New rules: a clear product and quantity go straight to `add_item` (the tool reports limits); any competitor offer or stocked-up remark is logged with `log_market_insight` first, in that turn. CS13, OB6, CS19, CS09 and CS12 pass live.
+- **Addendum (PR #72 re-review):**
+  - **Safety net:** it no longer needs an empty outcome, because a neighbour asked "when is the owner in?" gets a CALLBACK first. It fires on an unverified call whose outcome text says wrong person, unless a WRONG_PERSON event already exists, and replaces CALLBACK as the outcome.
+  - **Price guard:** order ids are removed before matching, so "450 ₹" and both ends of "10-12 rupaye" are checked again, and "rs" inside a word ("orders 3") no longer reads as rupees.
+
 ---
 
 ## How to add a decision

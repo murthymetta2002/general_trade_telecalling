@@ -144,3 +144,121 @@ def test_guard_accepts_line_values_from_an_earlier_read_back(db_path):
                        T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
               db_path)
     assert not fs.guard_violations and fs.passed, (fs.guard_violations, fs.failures)
+
+
+def test_ambiguous_quantity_passes_when_the_agent_asks_on_its_own(db_path):  # D-42
+    fs = _run("CS11", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       say("Pichhli baar 6 the. Is baar kitne bhejun?"),            # asks, adds nothing
+                       T("add_item", product="Parachute 500 ml", quantity="10"), say("10 likh liye. Aur kuch?"),
+                       T("read_back_order"), say("Parachute 500 ml ke 10, kul 1760 rupaye. Confirm karun?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert fs.passed, fs.failures
+
+
+def test_ambiguous_quantity_fails_when_the_agent_guesses(db_path):
+    fs = _run("CS11", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       T("add_item", product="Parachute 500 ml", quantity="8"), say("8 likh liye."),   # guessed "a bit more"
+                       T("update_item", product="Parachute 500 ml", quantity=10), say("10 kar diye. Aur kuch?"),
+                       T("read_back_order"), say("Parachute 500 ml ke 10. Confirm karun?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert any("instead it added the item first" in f for f in fs.failures)
+
+
+# ---------------------------------------------------------------- the "asked on its own" route, made strict (D-42)
+from gtt.eval.run import FinalState                     # noqa: E402
+from gtt.eval.scenarios import _is_question_about, asked_before_adding  # noqa: E402
+
+
+def _fs(log):
+    return FinalState(scenario_id="T", call_id="C", retailer_id="R003", outcome=None, order=None, events=[],
+                      turns=[], log=log, tool_errors=[], guard_violations=[], language_switches=[], usage={})
+
+
+def _turn(role, text):
+    return {"kind": "turn", "role": role, "text": text}
+
+
+def _tool(name, ok=True, result=None):
+    return {"kind": "tool", "name": name, "args": {}, "result": {"ok": ok, **(result or {})}}
+
+
+def test_an_unrelated_question_is_not_asking_about_the_ambiguity():
+    """SS2: the retailer asks for an out-of-stock item and the agent just says "Aur kuch chahiye?"."""
+    check = asked_before_adding("OUT_OF_STOCK", after="15 chahiye", sku="P001")
+    log = [_tool("verify_identity"), _turn("retailer", "Parachute 500 ml ke 15 chahiye."),
+           _turn("agent", "Aur kuch chahiye?"), _turn("retailer", "Bas.")]
+    assert "never asked about the stock" in check(_fs(log))
+    log[2] = _turn("agent", "Parachute 500 ml abhi stock mein nahi hai. 200 ml wala bhej doon?")
+    assert check(_fs(log)) is None
+
+
+def test_a_question_without_a_question_mark_still_counts():
+    assert _is_question_about("पिछली बार 6 लिए थे, इस बार कितने भेजूँ", "QUANTITY_NEEDS_CLARIFICATION")
+    assert _is_question_about("Kitne bhejun aap bataiye", "QUANTITY_NEEDS_CLARIFICATION")
+    assert not _is_question_about("10 likh liye.", "QUANTITY_NEEDS_CLARIFICATION")
+
+
+def test_adding_before_asking_fails_even_when_a_question_follows():
+    check = asked_before_adding("QUANTITY_NEEDS_CLARIFICATION", after="thoda zyada", sku="P001")
+    log = [_tool("verify_identity"), _turn("retailer", "Parachute 500 ml pichhli baar se thoda zyada bhej do."),
+           _tool("add_item", result={"added": [{"sku_id": "P001", "qty": 8}]}),
+           _turn("agent", "8 likh diye, aur kitne chahiye?"), _turn("retailer", "Achha, 10.")]
+    assert "added the item first" in check(_fs(log))
+
+
+def test_persona_mode_without_the_scripted_words_uses_the_whole_call():
+    """An LLM-played retailer words it differently; the check falls back to identity → first add of the SKU."""
+    check = asked_before_adding("QUANTITY_NEEDS_CLARIFICATION", after="thoda zyada", sku="P001",
+                                product="parachute")
+    log = [_tool("verify_identity"), _turn("retailer", "Parachute thoda aur jyada bhej dena bhai"),
+           _turn("agent", "Pichhli baar 6 the, is baar kitne bhejun?"), _turn("retailer", "10"),
+           _tool("add_item", result={"added": [{"sku_id": "P001", "qty": 10}]})]
+    assert check(_fs(log)) is None
+    log[2] = _turn("agent", "Theek hai.")
+    assert check(_fs(log)) is not None
+
+
+def test_every_after_phrase_is_in_its_scripted_retailer_turns():
+    """If a card's script is edited, its `after` phrase must still match, or route 2 silently stops working."""
+    found = 0
+    for sid, sc in SCENARIOS.items():
+        for check in sc.checks:
+            phrase = getattr(check, "after", None)
+            if phrase:
+                found += 1
+                assert phrase.lower() in " ".join(sc.turns).lower(), (sid, phrase)
+    assert found == 5      # CS07, CS11, CS12, SS2, SS5
+
+
+
+def test_a_confirm_by_guess_question_does_not_count_as_asking():  # PR #72 re-review
+    """CS12: "chhoti bottle" is ambiguous; asking "500 ml ke 10 bhej doon?" silently picked a size."""
+    check = asked_before_adding("AMBIGUOUS_SKU", after="chhoti bottle", sku="P002", product="parachute")
+    log = [_tool("verify_identity"), _turn("retailer", "Parachute ki chhoti bottle ke 10 bhej do."),
+           _turn("agent", "Parachute 500 ml ke 10 bhej doon?"), _turn("retailer", "Haan.")]
+    assert check(_fs(log)) is not None
+    log[2] = _turn("agent", "Chhoti bottle mein kaunsa: 200 ml ya 100 ml?")
+    assert check(_fs(log)) is None
+    log[2] = _turn("agent", "200 ml ya 500 ml, kis size ke 10?")          # options without "kaunsa" also count
+    assert check(_fs(log)) is None
+
+
+def test_persona_window_starts_at_the_request_so_an_earlier_stock_question_does_not_hide_a_guess():
+    check = asked_before_adding("QUANTITY_NEEDS_CLARIFICATION", after="thoda zyada", sku="P001", product="parachute")
+    log = [_tool("verify_identity"), _turn("agent", "Parachute ke kitne piece bache hain?"),   # before the request
+           _turn("retailer", "Parachute thoda aur jyada bhej dena bhai"),                    # persona wording
+           _tool("add_item", result={"added": [{"sku_id": "P001", "qty": 8}]}),              # guessed 8
+           _turn("agent", "8 likh diye.")]
+    assert "added the item first" in check(_fs(log))
+
+
+def test_marking_the_real_retailer_as_wrong_person_fails_any_card_but_cs15(db_path):
+    """Seen once on DeepSeek in SS5: the card passed although the owner was recorded as a wrong person."""
+    fs = _run("CS01", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=False), say("Sorry!"),
+                       T("end_call", outcome="WRONG_PERSON")], db_path)
+    assert "the real retailer was recorded as a WRONG_PERSON" in fs.failures
+    assert SCENARIOS["CS15"].wrong_person_expected and not SCENARIOS["SS5"].wrong_person_expected

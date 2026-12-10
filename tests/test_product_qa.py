@@ -76,3 +76,22 @@ def test_guard_flags_invented_facts(db_path):
 def test_competitor_product_offers_marico_alternative(s):
     r = run_tool(s, "get_product_info", {"query": "Dabur honey ka rate"})
     assert r["error"] == "PRODUCT_NOT_FOUND" and r["marico_alternatives"] == ["Saffola Honey 500 g"]
+
+
+def test_guard_does_not_read_an_order_id_as_a_price(s):  # D-43 (CS17, run 8)
+    from gtt.eval.guards import check_agent_text
+    repo = s.repo
+    text = "Aapka order ORD-20261120-0001, ₹2720 ka confirm ho gaya."
+    assert check_agent_text(text, repo, {2720.0}) == []
+    assert check_agent_text("Iska rate ₹999 hai", repo)[0]["type"] == "UNKNOWN_PRICE"     # still catches inventions
+    assert check_agent_text("Iska rate 999 rupaye hai", repo)[0]["type"] == "UNKNOWN_PRICE"
+
+
+
+def test_guard_catches_suffix_rupee_and_ranges_but_not_words_ending_in_rs(s):  # PR #72 re-review
+    from gtt.eval.guards import check_agent_text
+    kinds = lambda text: [v["text"] for v in check_agent_text(text, s.repo) if v["type"] == "UNKNOWN_PRICE"]
+    assert kinds("Parachute 500 ml 450 ₹ ka hai")                       # ₹ after the number
+    assert len(kinds("rate 10-12 rupaye hai")) == 2                    # both ends of a range
+    assert kinds("Aapke orders 3 ho gaye, others 12 products") == []    # "rs" inside a word is not rupees
+    assert kinds("Parachute 500 ml ka rate ₹176 hai") == []             # a real billing price

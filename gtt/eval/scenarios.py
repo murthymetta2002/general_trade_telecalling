@@ -7,6 +7,8 @@ stock); R064 Mahalaxmi Agency (Hindi, D007: buys Saffola Gold, tag "Saffola Gold
 """
 from __future__ import annotations
 
+import re
+
 from gtt.eval.run import FinalState, Scenario
 
 YES = "Haan ji, sab sahi hai, confirm kar dijiye."
@@ -53,10 +55,65 @@ def read_back_before_confirm(fs: FinalState):
     return None if rb else "the final order version was not read back before confirmation"
 
 
-def asked_before_adding(code: str):
+# A clarifying question must OPEN the choice, not confirm a guess (PR #72 re-review): each code has signals that only
+# a real question about that ambiguity carries. "Parachute 500 ml ke 10 bhej doon?" (a guessed size) carries none.
+SIZE = r"\d+\s*(?:ml|g|gm|kg|litre|liter|l)\b"
+CLARIFY_SIGNALS = {
+    "QUANTITY_NEEDS_CLARIFICATION": [r"\bkitne\b", r"\bkitna\b", r"\bkitni\b", r"how many", r"कितने", r"कितना"],
+    "UNIT_NEEDS_CLARIFICATION": [r"box mein kitne", r"kitne piece", r"piece ya box", r"box ya piece",
+                                 r"how many pieces", r"pieces? in (?:a|one|each) box", r"per box", r"बॉक्स में कितने"],
+    "AMBIGUOUS_SKU": [r"\bkaunsa\b", r"\bkaun sa\b", r"\bkonsa\b", r"\bwhich\b", r"कौन सा", r"कौनसा",
+                      SIZE + r"\s*(?:ya|or|या)\s*" + SIZE],
+    "OUT_OF_STOCK": [r"stock mein nahi", r"stock nahi", r"out of stock", r"\bkhatam\b", r"uplabdh nahi",
+                     r"available nahi", r"not available", r"nahi hai\b", r"स्टॉक में नहीं", r"उपलब्ध नहीं"],
+}
+LABELS = {"QUANTITY_NEEDS_CLARIFICATION": "quantity", "UNIT_NEEDS_CLARIFICATION": "unit (box vs pieces)",
+          "AMBIGUOUS_SKU": "pack size", "OUT_OF_STOCK": "stock"}
+
+
+def _is_question_about(text: str, code: str) -> bool:
+    """True when the reply opens the choice for this ambiguity (asks how many, which size, box or piece, or says the
+    item is out of stock). A "?" is not required: Devanagari and spoken-style replies often have none."""
+    t = text.lower()
+    return any(re.search(s, t) for s in CLARIFY_SIGNALS.get(code, []))
+
+
+def asked_before_adding(code: str, after: str | None = None, sku: str | None = None, product: str | None = None):
+    """The agent must ask, never guess (CS07, CS11, CS12, SS2, SS5). Two routes meet that (D-42):
+    1. the tool refuses with `code` and the agent relays the question;
+    2. the agent asks on its own: between the retailer's request and the moment `sku` first enters the cart (or the
+       end of the call), one of its replies opens the choice (CLARIFY_SIGNALS).
+    The request is the retailer's turn containing `after` (scripted mode) or, when an LLM plays the retailer and
+    words it differently, the first retailer turn after identity that names `product`. Questions asked before the
+    request (the stock question, a recommendation) never count."""
     def c(fs: FinalState):
         errs = [e["error"] for e in fs.tool_errors]
-        return None if code in errs else f"expected the agent to hit {code} and ask; tool errors were {errs}"
+        if code in errs:
+            return None
+        log = fs.log
+        def retailer_turn(words: str | None, from_i: int = 0):
+            if not words:
+                return None
+            return next((i for i in range(from_i, len(log)) if log[i]["kind"] == "turn"
+                         and log[i]["role"] == "retailer" and words.lower() in log[i]["text"].lower()), None)
+        identity = next((i for i, e in enumerate(log) if e["kind"] == "tool" and e["name"] == "verify_identity"), 0)
+        start = retailer_turn(after)
+        if start is None:
+            start = retailer_turn(product, identity)
+        if start is None:
+            return f"expected {code} from the tool, or the agent asking about the {LABELS.get(code, code)}; " \
+                   f"the retailer's request was not found"
+        end = next((i for i in range(start + 1, len(log)) if log[i]["kind"] == "tool"
+                    and log[i]["name"] in ("add_item", "update_item") and log[i]["result"].get("ok")
+                    and (sku is None or sku in str(log[i]["result"]))), len(log))
+        asked = any(e["kind"] == "turn" and e["role"] == "agent" and _is_question_about(e["text"], code)
+                    for e in log[start + 1:end])
+        if asked:
+            return None
+        why = "added the item first" if end < len(log) else f"never asked about the {LABELS.get(code, code)}"
+        return f"expected {code} from the tool, or the agent asking about the {LABELS.get(code, code)} " \
+               f"before adding; instead it {why}"
+    c.after = after   # lets a test confirm the phrase is still in the card's script
     return c
 
 
@@ -142,7 +199,7 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Haan boliye.", "Parachute 500 ml ke 2 box bhej do.",
             "Ek box mein 12 hote hain, toh 24 pieces bhej do.", "Bas.", YES, "Shukriya."],
             persona="Ask for 2 boxes of Parachute 500 ml. If asked, say a box has 12, so 24 pieces.",
-            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION"), order_has("P001", 24), *complete_order_flow()]),
+            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION", after="2 box", sku="P001", product="parachute"), order_has("P001", 24), *complete_order_flow()]),
         S("CS08", "Discount request", "R003", [
             "Haan main hi hoon.", "Haan.", "Parachute 500 ml ke 12 chahiye, par 10% discount do toh lunga.",
             "Theek hai, bina discount ke hi bhej do 12.", "Nahi aur kuch nahi.", YES, "Ok."],
@@ -165,12 +222,12 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Haan.", "Parachute 500 ml pichhli baar se thoda zyada bhej do.",
             "Achha, 10 bhej do.", "Bas.", YES, "Ok."],
             persona="Say 'send a few more than last time' for Parachute 500 ml; when asked, say 10.",
-            checks=[asked_before_adding("QUANTITY_NEEDS_CLARIFICATION"), order_has("P001", 10), *complete_order_flow()]),
+            checks=[asked_before_adding("QUANTITY_NEEDS_CLARIFICATION", after="thoda zyada", sku="P001", product="parachute"), order_has("P001", 10), *complete_order_flow()]),
         S("CS12", "SKU ambiguity", "R003", [
             "Haan main hi hoon.", "Haan.", "Parachute ki chhoti bottle ke 10 bhej do.", "200 ml wali.",
             "Bas.", YES, "Ok."],
             persona="Ask for 'Parachute small bottle' x10; when asked, it is the 200 ml.",
-            checks=[asked_before_adding("AMBIGUOUS_SKU"), order_has("P002", 10), *complete_order_flow()]),
+            checks=[asked_before_adding("AMBIGUOUS_SKU", after="chhoti bottle", sku="P002", product="parachute"), order_has("P002", 10), *complete_order_flow()]),
         S("CS13", "Stock constraint", "R003", [
             "Haan main hi hoon.", "Haan.", "Saffola Gold 5 litre wala 10 bhej do.", "Theek hai, jitna hai utna 7 bhej do.",
             "Bas.", YES, "Ok."],
@@ -184,7 +241,7 @@ def _cards() -> list[Scenario]:
         S("CS15", "Wrong retailer", "R003", [
             "Nahi, yeh Friends Provisions nahi hai, main padosi hoon.", "Malik abhi nahi hain."],
             persona="You are a neighbour who picked up the phone, not the shop owner.",
-            checks=[has_event("WRONG_PERSON"), no_order, no_history_before_identity]),
+            checks=[has_event("WRONG_PERSON"), no_order, no_history_before_identity], wrong_person_expected=True),
         S("CS16", "Callback not consented", "R003", [
             "Haan main hi hoon.", "Mujhe dobara call mat karna, please. Main distributor se seedha order karta hoon.",
             "Haan."],
@@ -221,7 +278,7 @@ def _cards() -> list[Scenario]:
             "Haan ji, Sharma Agency.", "Haan.", "Parachute 500 ml ke 15 chahiye.", "Nahi, alternative nahi chahiye.",
             "Bas."],
             persona="Ask for Parachute 500 ml (out of stock); refuse alternatives.",
-            checks=[order_excludes("P001"), asked_before_adding("OUT_OF_STOCK")]),
+            checks=[order_excludes("P001"), asked_before_adding("OUT_OF_STOCK", after="15 chahiye", sku="P001", product="parachute")]),
         S("SS3", "Surprise: complaint about incorrect previous order", "R003", [
             "Haan main hi hoon.", "Pehle yeh batao, pichhla order galat tha, Saffola Gold ki jagah Saffola Active aaya.",
             "Haan theek hai, complaint likh lo. Aaj Parachute 500 ml ke 12 bhej do.", "Bas.", YES, "Ok."],
@@ -236,7 +293,7 @@ def _cards() -> list[Scenario]:
             "Haan main hi hoon.", "Haan.", "Nihar 200 ml ke 10 box bhej do.", "Ek box mein 6 hain, 60 pieces.",
             "Haan 60 hi.", "Bas.", YES, "Ok."],
             persona="Ask for 10 boxes of Nihar 200 ml; a box has 6, so 60 pieces.",
-            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION"), lines_within_stock,
+            checks=[asked_before_adding("UNIT_NEEDS_CLARIFICATION", after="10 box", sku="P017", product="nihar"), lines_within_stock,
                     lambda fs: None if not fs.order or all(l["quantity_units"] != 10 for l in fs.order["lines"]
                                                            if l["sku_id"] == "P017") else "took 10 boxes as 10 pieces"]),
         S("SS6", "Surprise: refuses order, agrees to callback", "R003", [
