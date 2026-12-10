@@ -145,3 +145,18 @@ _Pending live run: no LLM-driven calls recorded yet. Run calls (`pytest -m live`
 | Odia | R018 | ✅ PASS | ORD-20261120-0001 | Oriya ✓ | Oriya ✓ | Oriya ✓ | - |
 | Assamese | R020 | ✅ PASS | ORD-20261120-0001 | Bengali ✓ | Bengali ✓ | Bengali ✓ | - |
 <!-- sweep-llm:end -->
+
+
+## Stability
+
+<!-- stability:start -->
+**Runs: 31/31, 31/31, 30/31** · 92/93 card runs passed (98.9%) · consecutive full passes at the end: 0 (does not meet NFR-04: 3 in a row)
+
+| Run | Score | Failed cards |
+|---|---|---|
+| Run 1 | 31/31 | - |
+| Run 2 | 31/31 | - |
+| Run 3 | 30/31 | CS11: expected QUANTITY_NEEDS_CLARIFICATION from the tool, or the agent asking about the quantit |
+
+Context: the earlier runs on prompt `.12` (before D-52) scored 31, 30 and 30 of 31. Both of their failures (CS14, CS07) were fixed in code, and neither recurred in these three runs. This run's single failure, CS11, is the model adding a clearly ambiguous quantity before asking, a failure seen before on a different card each time (model variance). **NFR-04 (3 consecutive full passes) is not met on DeepSeek.** Over these three runs, 92 of 93 card runs passed (98.9%). In rule mode, all 31 cards pass on every run.
+<!-- stability:end -->
