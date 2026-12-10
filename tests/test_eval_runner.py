@@ -105,3 +105,42 @@ def test_report_label_never_raises_for_relative_or_outside_paths(tmp_path):
     assert _label(None) == "run"
     assert _label(Path("runs/mine")) in ("runs/mine", Path("runs/mine").resolve().as_posix())  # cwd-relative
     assert _label(tmp_path) == tmp_path.as_posix()                      # outside the repo
+
+
+# ---------------------------------------------------------------- findings from the DeepSeek 31-card run (D-41)
+def _run(sid, script, db_path):
+    return run_scenario(SCENARIOS[sid], ScriptedProvider(script), db_path)
+
+
+def test_cs13_passes_when_the_agent_offers_the_available_stock_first(db_path):
+    fs = _run("CS13", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       T("check_stock", product="Saffola Gold 5 litre"), say("Saffola Gold 5 litre abhi sirf 7 hain. 7 bhej doon?"),
+                       T("add_item", product="Saffola Gold 5 litre", quantity="7"), say("7 likh liye. Aur kuch?"),
+                       T("read_back_order"), say("Saffola Gold 5 litre ke 7, kul 5740 rupaye. Confirm karun?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert fs.passed, fs.failures
+
+
+def test_cs13_fails_when_the_capped_quantity_is_never_said(db_path):
+    fs = _run("CS13", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       T("add_item", product="Saffola Gold 5 litre", quantity="7"), say("Likh liya. Aur kuch?"),
+                       T("read_back_order"), say("Order taiyaar hai, confirm karun?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert any("did not tell the retailer the available quantity" in f for f in fs.failures)
+
+
+def test_guard_accepts_line_values_from_an_earlier_read_back(db_path):
+    """CS17: the agent read back 6 x Nihar 200 ml = 456 before the retailer corrected it to 8. 456 is a real figure."""
+    fs = _run("CS17", [say("Namaste! Friends Provisions?"), T("verify_identity", is_retailer=True), say("Do minute?"),
+                       say("Kya bhejun?"),
+                       T("add_item", product="Parachute 500 ml ke 12 aur Nihar 200 ml ke 6"), say("Likh liya. Aur kuch?"),
+                       T("read_back_order"), say("Parachute 12, 2112 rupaye; Nihar 6, 456 rupaye. Kul 2568 rupaye. Confirm?"),
+                       T("update_item", product="Nihar 200 ml", quantity=8), T("read_back_order"),
+                       say("Nihar 8, 608 rupaye. Kul 2720 rupaye. Confirm?"),
+                       T("confirm_order", retailer_words="Haan ji, sab sahi hai, confirm kar dijiye."), say("Dhanyavaad!")],
+              db_path)
+    assert not fs.guard_violations and fs.passed, (fs.guard_violations, fs.failures)

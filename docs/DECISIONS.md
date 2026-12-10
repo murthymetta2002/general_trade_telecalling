@@ -491,6 +491,27 @@ Every significant decision in this project goes here: what we chose, why, what i
   - The `-free` model variant (it hit its limit immediately).
 
 
+## D-41 · Fixes from the first full DeepSeek run (28/31): two harness bugs, two agent bugs
+**Status:** Accepted · 2026-12-10
+
+- **Decision:**
+  - **Hallucination guard:** it now knows every line value shown to the agent in any cart view, not only order totals. A read-back line from before a correction (6 × ₹76 = ₹456) is a real figure, not an invented one.
+  - **CS13 check (stock cap):** it accepts either route that meets the dataset's criterion. The agent can try the asked quantity and get `EXCEEDS_STOCK`, or check stock first and offer the available quantity, *said aloud before it enters the cart*. It still fails when more than the stock goes in, or the available quantity is never stated.
+  - **Fallback after a do-not-call or wrong-person outcome:** when the LLM fails after one, the agent closes with "noted, thank you" in the retailer's language. It books no CALLBACK and never says "we will call you again".
+  - **Retries:** `httpx.TransportError` (read or connection errors such as "forcibly closed") is retried.
+  - **Prompt 2026-12-10.4:** after answering an objection about a product, ask how many of *that* product; don't switch products in the same reply.
+- **Why:** The first full run of the 31 cards on DeepSeek V4.1 Flash (D-39, D-40) passed 28. Of the failures:
+  - CS17 was a guard bug: the agent's ₹456 was correct.
+  - CS13 failed a check narrower than its criterion: the agent capped at 7 and said so.
+  - OB1 was a real agent weakness: it moved to another product after the objection, so "6 bhej do" became ambiguous.
+  - CS16 passed, but a dropped connection made the fallback promise a call back to a retailer who had just opted out. That is a real compliance bug (NFR-07).
+
+  After the fixes, all four pass live.
+- **Trade-offs:** Widening the CS13 check could hide a regression where the agent silently caps a quantity. Requiring the available quantity to be spoken *before* it enters the cart keeps the retailer informed, which is what the criterion protects.
+- **Rejected:**
+  - Rewriting the CS13 scripted lines to fit one agent route (the check should judge outcomes, not wording, D-15).
+  - Dropping the line-value guard (it still catches invented prices).
+
 ---
 
 ## How to add a decision
