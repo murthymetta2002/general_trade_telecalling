@@ -49,6 +49,8 @@ class DialogueState:
     misunderstood: int = 0
     unclear_count: int = 0
     english_streak: int = 0
+    nudge: list[dict] = field(default_factory=list)
+    cs: dict | None = None   # the cross-sell add_item attached to the first add (D-52)   # more usual items to name at the next "anything else?" (#53)
 
 
 class RuleBasedProvider:
@@ -92,6 +94,12 @@ class RuleBasedProvider:
 
     def _render(self, parts: list[tuple[str, dict]]) -> str:
         lang = self.s.language
+        st = self.st
+        # #53: the first "anything else?" after the tool flagged a small order names more usual items instead
+        if st.nudge and parts and parts[-1][0] in ("more", "declined") and (st.pending or {}).get("kind") == "more":
+            parts = parts[:-1] + [("more_usual", {"items": [{"product": x["product"], "qty": x["suggested_qty"]}
+                                                            for x in st.nudge]})]
+            st.pending, st.nudge = {"kind": "usual", "items": st.nudge}, []
         for key, kw in reversed(parts):  # remember the question so it can be re-asked
             if key not in ("switched", "didnt_get", "robot", "out_of_scope", "added", "changed", "info_one",
                            "info_sizes"):
@@ -304,7 +312,8 @@ class RuleBasedProvider:
                 return reply
 
         # an answer to the question the agent just asked
-        if kind in ("unit", "qty", "ambiguous", "reconfirm", "exceeds", "alt", "suggest", "cross_sell", "stock_q") \
+        if kind in ("unit", "qty", "ambiguous", "reconfirm", "exceeds", "alt", "suggest", "cross_sell", "stock_q",
+                    "usual") \
                 and not (a.products and a.has("ITEM") and kind not in ("ambiguous",)):
             reply = yield from self._answer_pending(a, text, pend)
             if reply is not None:
@@ -422,6 +431,8 @@ class RuleBasedProvider:
                     return reply
                 continue
             added += r["added"]
+            st.nudge = r.get("usual_list_also_due") or st.nudge
+            st.cs = r.get("cross_sell") or st.cs
             st.focus_sku = r["added"][-1]["sku_id"]
         if not added:
             st.pending = {"kind": "more"}
@@ -434,12 +445,13 @@ class RuleBasedProvider:
             return (yield from self._finish_order(prefix=[("changed", {})]))
         st.phase = "ORDER"
         items = self._items(added)
-        if not s.flags.cross_sell_done:
+        cs, st.cs = st.cs, None
+        if cs is None and not s.flags.cross_sell_done:
             r = yield from self.call("get_cross_sell")
             cs = r.get("suggestion") if r.get("ok") else None
-            if cs:
-                st.pending = {"kind": "cross_sell", "sku": cs["sku_id"], "qty": cs["suggested_qty"]}
-                return [("cross_sell", {"items": items, "product": cs["display_name"], "qty": cs["suggested_qty"]})]
+        if cs:
+            st.pending = {"kind": "cross_sell", "sku": cs["sku_id"], "qty": cs["suggested_qty"]}
+            return [("cross_sell", {"items": items, "product": cs["display_name"], "qty": cs["suggested_qty"]})]
         st.pending = {"kind": "more"}
         return [("added", {"items": items}), ("more", {})]
 
@@ -447,6 +459,8 @@ class RuleBasedProvider:
         r = yield from self.call("add_item", product=self._name(sku), quantity=int(qty), sku_id=sku)
         if not r.get("ok"):
             return self._tool_error(r, []) or [("didnt_get", {}), ("more", {})]
+        self.st.nudge = r.get("usual_list_also_due") or self.st.nudge
+        self.st.cs = r.get("cross_sell") or self.st.cs
         self.st.focus_sku = sku
         return (yield from self._after_add(r["added"]))
 
@@ -508,6 +522,19 @@ class RuleBasedProvider:
         """A reply to the agent's last specific question. Returns None when it isn't an answer to it."""
         st, kind = self.st, pend["kind"]
         qty = a.pieces if a.pieces else a.quantity
+        if kind == "usual":   # "your usual list also has X and Y; add those too?" (#53)
+            if a.yes and not a.no:
+                added = []
+                for it in pend["items"]:
+                    r = yield from self.call("add_item", product=it["product"], quantity=it["suggested_qty"],
+                                             sku_id=it["sku_id"])
+                    if not r.get("ok"):
+                        return self._tool_error(r, added)
+                    added += r["added"]
+                return (yield from self._after_add(added))
+            if a.no or a.has("DONE"):
+                return (yield from self._finish_order())
+            return None
         if kind == "unit":
             n = a.pieces or (a.per_box * pend["boxes"] if a.per_box and pend.get("boxes") else None) or \
                 (a.quantity if not a.per_box else None)

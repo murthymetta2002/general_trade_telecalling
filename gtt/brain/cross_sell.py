@@ -26,6 +26,7 @@ NO_OPPORTUNITY = "No clear opportunity"
 
 class CallFlags(BaseModel):
     cross_sell_done: bool = False
+    usual_nudge_done: bool = False   # "your usual list also has ..." said once per call (#53)
     complaint: bool = False
     busy: bool = False
     refused: bool = False

@@ -72,6 +72,19 @@ def find_alternative(repo: Repo, retailer_id: str, product: Product, exclude: se
     return p, s
 
 
+def usual_list_nudge(repo: Repo, retailer_id: str, cart_skus: set[str], cart_value_inr: float,
+                     shelf_low: set[str] = frozenset()) -> list[Recommendation]:
+    """More due items from the retailer's usual list, when the cart is well below their typical order (#53, D-51).
+    The top-3 basket alone is ~0.33x Typical_Order_Value; all due items ~0.76x. Empty when the cart is already big
+    enough or nothing else is due and in stock."""
+    cfg = rules()["recommend"]
+    typical = repo.get_preferences(retailer_id).typical_order_value_inr
+    if not typical or cart_value_inr >= cfg["usual_nudge_below"] * typical:
+        return []
+    every = recommend(repo, retailer_id, top_n=10_000, shelf_low=shelf_low).items
+    return [r for r in every if r.sku_id not in cart_skus and r.available_units > 0][:cfg["usual_nudge_items"]]
+
+
 def recommend(repo: Repo, retailer_id: str, top_n: int | None = None,
               shelf_low: set[str] = frozenset()) -> RecommendationSet:
     cfg = rules()["recommend"]

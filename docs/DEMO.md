@@ -35,5 +35,10 @@ SS1 Hindi → English switch · SS2 out of stock · SS3 complaint about the last
 | Laptop or network down | Hosted console (rule mode, no keys) from another device; the recorded video as a last resort |
 | A preset shows NOT READY | Its tooltip names the failed check (e.g. stock changed); dial anyway or pick another preset |
 
+## Rehearsal record
+- **Six surprise presets:** every CI run opens each preset in a real browser (Chromium), and the preset readiness checks run in `python -m gtt.presets`. The matching offline cards SS1–SS6 pass in rule mode and on DeepSeek (docs/eval_report.md, stability section).
+- **Voice:** real Sarvam voice orders in Hindi → English, Tamil and Bengali (docs/language_coverage.md).
+- **Clean checkout (2026-12-10):** fresh `gh repo clone`, new virtualenv, `pip install -e ".[dev]"`, `.env` from `.env.example` (no keys). Then data load, data quality, planner, presets (6 READY), 31 rule-mode scenarios, `pytest` (577 passed), and `uvicorn`: `/health` ok (agent rules), `/console` 200, `/voice/status` = browser speech. Every Quick start step works as written.
+
 ## Recording the video (needs a person)
 Screen-record the script above with system audio on (OBS or the Xbox Game Bar, Win+Alt+R), then add the link to the README under "Demo".

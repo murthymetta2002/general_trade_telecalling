@@ -32,6 +32,11 @@ NUMBER_WORDS = {
     "terah": 13, "chaudah": 14, "pandrah": 15, "pandhrah": 15, "solah": 16, "satrah": 17, "atharah": 18,
     "unnis": 19, "unees": 19, "bees": 20, "pachchis": 25, "pachees": 25, "tees": 30, "chalis": 40,
     "chaalis": 40, "pachas": 50, "pachaas": 50, "sau": 100,
+    # 21-48 and round tens, as LLMs and STT write them ("chaubees" = 24, found in the DeepSeek run, CS07)
+    "ikkis": 21, "ikkees": 21, "bais": 22, "baais": 22, "teis": 23, "chaubees": 24, "chaubis": 24,
+    "chaubbis": 24, "chhabbis": 26, "chhabbees": 26, "sattais": 27, "sattaees": 27, "atthais": 28, "atthaees": 28,
+    "untis": 29, "untees": 29, "battis": 32, "battees": 32, "chhattis": 36, "chhattees": 36, "chalees": 40,
+    "adtalis": 48, "adtaalees": 48, "saath": 60, "sattar": 70, "assi": 80, "nabbe": 90,
     # Hindi (Devanagari), as returned by Indic STT
     "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8,
     "नौ": 9, "दस": 10, "ग्यारह": 11, "बारह": 12, "पंद्रह": 15, "पन्द्रह": 15, "बीस": 20, "पच्चीस": 25,

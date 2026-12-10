@@ -632,6 +632,24 @@ Every significant decision in this project goes here: what we chose, why, what i
 - **Trade-offs:** The brand regex is specific to Parachute, the brand most often misheard in these runs. Other brands rely on their alias lists. Sizes said as words are only converted before a unit, so "sau pack" (100 packs) stays a quantity.
 - **Rejected:** Transliterating native script ourselves (a big table per script, while Sarvam already does it). Native-script lexicons for every rule (10× the vocabulary).
 
+## D-51 · Small orders: name two more usual items once, at "anything else?" (#53)
+**Status:** Accepted · 2026-12-10 (decided while the user was away, under their "make the assumptions required"; easy to retune or turn off)
+
+- **Decision:** Option 1 from #53, built so that it doesn't cost an extra turn. After an item is added, if the cart is below `recommend.usual_nudge_below` (0.7) × the retailer's `Typical_Order_Value`, `add_item` returns `usual_list_also_due`. That's up to `usual_nudge_items` (2) more due, in-stock items from their history, at cycle-based quantities. It happens once per call (`flags.usual_nudge_done`). The agent's next "anything else?" names them instead ("Aapki usual list mein Saffola Oats 1 kg ke 4 … bhi due hai. Woh bhi bhej doon?"). Yes adds them; no or "bas" goes straight to the read-back. The rule engine and the LLM prompt (`2026-12-10.12`) both act on the same tool result, so the business rule stays in code.
+- **Why:** The top-3 basket is a median 0.33× of typical order value, and all due items come to 0.76×. If the retailer takes the two extra items, the median suggested basket becomes **0.60×** (`scripts/impact_evidence.py`, 31 planned calls). Naming specific items from the retailer's own list is more likely to land than a bare "anything else?", and it replaces that question rather than adding one, so call length and the "one cross-sell" rule are untouched.
+- **Trade-offs:** The 0.60× is an upper bound: it assumes the retailer says yes. Scripted scenario cards don't take the offer, so their AOV is unchanged, while persona or real calls would show the real uptake. The gap left to 1× comes from the conservative cycle quantity (sell to the next order, never overstock), and that is deliberate.
+- **Rejected:** Raising `top_n` (option 2). It makes the stock-question phase longer for every retailer, including ones already at their usual size. Option 3, no change, keeps AOV at a third of typical per call.
+
+## D-52 · The cross-sell comes with the first add_item; Hindi number words up to 99
+**Status:** Accepted · 2026-12-10
+
+- **Decision:** The first successful `add_item` of a call decides the cross-sell in code. It calls the same `get_cross_sell` logic, records the offer, and returns it as `cross_sell`. A later `get_cross_sell` returns the same offer without recording a second one. The rule engine uses the attached offer, and prompt `2026-12-10.13` tells the LLM to offer only what a tool returned. The number parser also knows the common Hindi words for 21–48 and the round tens to 90 (chaubees = 24 …).
+- **Why:** Three DeepSeek runs on prompt `.12` scored 31, 30 and 30 of 31, and each failure was a code gap rather than wording.
+  - **CS14:** the agent pitched Saffola Gold from the brief without calling `get_cross_sell`, so no offer was recorded and the one-cross-sell check had nothing to count. A rule that depends on the model remembering a tool call isn't enforced.
+  - **CS07:** the agent passed the retailer's "24 pieces" as the word "chaubees". The parser didn't know it, so after two attempts the item was dropped and handed to a representative.
+- **Trade-offs:** `add_item` results get a little larger on the first add. The cross-sell is chosen from the cart after the first item only, which is the same moment the prompt already used.
+- **Rejected:** Prompt-only fixes ("always call get_cross_sell"). The model already had that instruction.
+
 ---
 
 ## How to add a decision

@@ -54,11 +54,14 @@ def evidence(db_path: str | Path | None = None) -> dict:
         return value / repo.get_preferences(rid).typical_order_value_inr
 
     cs_eligible, cs_value = 0, []
-    basket_ratio, basket_all_ratio, oos_with_alt = [], [], 0
+    basket_ratio, basket_all_ratio, basket_nudge_ratio, oos_with_alt = [], [], [], 0
     for p in plan:
         qty = basket(p.retailer_id, 3)
         basket_ratio.append(ratio(p.retailer_id, qty))
         basket_all_ratio.append(ratio(p.retailer_id, basket(p.retailer_id, 10)))
+        # #53 (D-51): below 0.7x typical the agent names 2 more due items once; this is the basket if they're taken
+        basket_nudge_ratio.append(basket_ratio[-1] if basket_ratio[-1] >= 0.7
+                                  else ratio(p.retailer_id, basket(p.retailer_id, 5)))
         cs = cross_sell(repo, p.retailer_id, set(qty))
         if cs:
             cs_eligible += 1
@@ -84,6 +87,7 @@ def evidence(db_path: str | Path | None = None) -> dict:
         cross_sell_value_median=statistics.median(cs_value) if cs_value else 0,
         basket_vs_typical_median=statistics.median(basket_ratio),
         basket_all_due_vs_typical_median=statistics.median(basket_all_ratio),
+        basket_with_usual_nudge_vs_typical_median=statistics.median(basket_nudge_ratio),
         oos_pairs=oos_pairs, pairs=pairs, oos_with_alternative=oos_with_alt,
         typical_value_median=statistics.median(repo.get_preferences(r.retailer_id).typical_order_value_inr
                                                for r in retailers),
