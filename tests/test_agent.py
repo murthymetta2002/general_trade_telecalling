@@ -271,3 +271,36 @@ def test_llm_failure_after_order_placed_keeps_order_outcome(dbcopy, tmp_path):
     assert s.order is not None and s.outcome == "ORDER_PLACED" and s.ended
     assert not s.store.list_events(type="TECH_FAILURE") and not s.store.list_events(type="CALLBACK")
     assert "call back" not in reply.lower() and "dobara" not in reply.lower()
+
+
+def test_429_honours_the_servers_retry_delay_up_to_the_cap():  # D-36
+    from gtt.agent.llm import server_retry_after
+    waits = []
+
+    class Quota(Exception):
+        code = 429
+
+    msg = "429 RESOURCE_EXHAUSTED ... Please retry in 12.5s."
+    assert server_retry_after(Quota(msg)) == 12.5
+    assert server_retry_after(Quota("{'retryDelay': '30s'}")) == 30.0
+    n = {"i": 0}
+
+    def flaky():
+        n["i"] += 1
+        if n["i"] == 1:
+            raise Quota(msg)
+        return LLMResponse(text="ok")
+    assert with_retries(flaky, retryable=lambda e: True, sleep=waits.append, max_wait=60).text == "ok"
+    assert 12.5 <= waits[0] < 13                     # waited what the server asked
+    with pytest.raises(LLMError):                    # a live call does not sit in silence for 12.5 s: it degrades
+        with_retries(lambda: (_ for _ in ()).throw(Quota(msg)), retryable=lambda e: True, sleep=waits.append,
+                     max_wait=8)
+
+
+def test_rate_limiter_spaces_requests():
+    from gtt.agent.llm import RateLimiter
+    t = {"now": 0.0}
+    slept = []
+    lim = RateLimiter(5, clock=lambda: t["now"], sleep=slept.append)   # 5/min -> one every 12 s
+    assert [lim.wait() for _ in range(3)] == [0.0, 12.0, 24.0]
+    assert RateLimiter(0).wait() == 0.0

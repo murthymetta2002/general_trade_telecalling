@@ -12,6 +12,8 @@ Every call has a timeout; HTTP 429/5xx are retried with exponential backoff (NFR
 from __future__ import annotations
 
 import random
+import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
@@ -45,8 +47,21 @@ class LLMProvider(Protocol):
     def generate(self, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse: ...
 
 
+def server_retry_after(e: Exception) -> float | None:
+    """Seconds the server asked us to wait ("Please retry in 52.5s" / RetryInfo retryDelay "52s"), if any."""
+    m = re.search(r"retry in ([\d.]+)\s*s|retryDelay['\"]?:\s*['\"]([\d.]+)s", str(e))
+    if not m:
+        return None
+    return float(m.group(1) or m.group(2))
+
+
 def with_retries(fn: Callable[[], LLMResponse], *, attempts: int = 4, base_delay: float = 0.8,
-                 retryable: Callable[[Exception], bool], sleep: Callable[[float], None] = time.sleep) -> LLMResponse:
+                 retryable: Callable[[Exception], bool], sleep: Callable[[float], None] = time.sleep,
+                 max_wait: float | None = None) -> LLMResponse:
+    """Retry with exponential backoff. When the server says how long to wait (429 quota), wait that long, but only
+    up to `max_wait` (GTT_LLM_MAX_RETRY_WAIT): a live call would rather degrade than leave a retailer in silence
+    for a minute, while an eval run can afford to wait (D-36)."""
+    max_wait = config.LLM_MAX_RETRY_WAIT if max_wait is None else max_wait
     last: Exception | None = None
     for i in range(attempts):
         try:
@@ -55,8 +70,36 @@ def with_retries(fn: Callable[[], LLMResponse], *, attempts: int = 4, base_delay
             last = e
             if not retryable(e) or i == attempts - 1:
                 break
-            sleep(base_delay * (2 ** i) + random.uniform(0, 0.25))
+            asked = server_retry_after(e)
+            if asked is not None and asked > max_wait:
+                break   # waiting that long is worse than degrading gracefully
+            sleep(max(asked or 0.0, base_delay * (2 ** i)) + random.uniform(0, 0.25))
     raise LLMError(f"LLM call failed: {last}") from last
+
+
+class RateLimiter:
+    """Spaces requests to at most `rpm` per minute across the process (free-tier quotas, NFR-17). rpm <= 0: off."""
+
+    def __init__(self, rpm: float, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.interval = 60.0 / rpm if rpm and rpm > 0 else 0.0
+        self.clock, self.sleep = clock, sleep
+        self.next_at = 0.0
+        self.lock = threading.Lock()
+
+    def wait(self) -> float:
+        if not self.interval:
+            return 0.0
+        with self.lock:
+            now = self.clock()
+            delay = max(0.0, self.next_at - now)
+            self.next_at = max(now, self.next_at) + self.interval
+        if delay:
+            self.sleep(delay)
+        return delay
+
+
+LIMITER = RateLimiter(config.LLM_RPM)
 
 
 class GeminiProvider:
@@ -106,6 +149,7 @@ class GeminiProvider:
             automatic_function_calling=t.AutomaticFunctionCallingConfig(disable=True))
 
         def call() -> LLMResponse:
+            LIMITER.wait()
             resp = self.client.models.generate_content(model=self.model, contents=self._contents(messages),
                                                        config=cfg)
             cand = resp.candidates[0] if resp.candidates else None
